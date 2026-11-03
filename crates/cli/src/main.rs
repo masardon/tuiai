@@ -91,8 +91,48 @@ async fn async_main(cli: Cli) {
         Some(Command::Mcp {}) => {
             println!("mcp: arrives in phase 4");
         }
-        Some(Command::Ollama { .. }) => {
-            println!("ollama: arrives in phase 1");
+        Some(Command::Ollama { cmd }) => {
+            let mgr = tuiai_core::backend::ollama::OllamaMgr::default();
+            match cmd {
+                OllamaCmd::Start {} => match mgr.start().await {
+                    Ok(m) => println!("{m}"),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
+                },
+                OllamaCmd::Stop {} => match mgr.stop().await {
+                    Ok(m) => println!("{m}"),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
+                },
+                OllamaCmd::Status {} => {
+                    let running = mgr.status().await;
+                    println!("{}", if running { "running" } else { "stopped" });
+                    if !running {
+                        std::process::exit(1);
+                    }
+                }
+                OllamaCmd::Pull { model } => {
+                    let quiet = !std::io::IsTerminal::is_terminal(&std::io::stdout());
+                    match mgr
+                        .pull(&model, |msg| {
+                            if !quiet {
+                                println!("\r{msg}\x1b[K");
+                            }
+                        })
+                        .await
+                    {
+                        Ok(status) => println!("done: {status}"),
+                        Err(e) => {
+                            eprintln!("{e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+            }
         }
         Some(Command::Graphify { .. }) => {
             println!("graphify: arrives in phase 2");
