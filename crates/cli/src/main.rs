@@ -123,7 +123,6 @@ async fn async_main(cli: Cli) {
                         }
                     };
                     match mgr.pull(&model, show).await {
-                    {
                         Ok(status) => println!("done: {status}"),
                         Err(e) => {
                             eprintln!("{e}");
