@@ -1,0 +1,466 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+pub fn config_dir() -> PathBuf {
+    if let Ok(p) = std::env::var("TUIAI_CONFIG_DIR") {
+        return PathBuf::from(p);
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    Path::new(&home).join(".config").join("tuiai")
+}
+
+pub fn db_file() -> PathBuf {
+    config_dir().join("tuiai.db")
+}
+
+pub fn skills_dir() -> PathBuf {
+    config_dir().join("skills")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackendProfile {
+    pub base_url: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub max_tokens: Option<u64>,
+}
+
+impl BackendProfile {
+    pub fn kind(&self) -> ProfileKind {
+        if let Some(k) = &self.kind {
+            return match k.as_str() {
+                "anthropic" => ProfileKind::Anthropic,
+                "ollama" => ProfileKind::Ollama,
+                _ => ProfileKind::OpenAi,
+            };
+        }
+        let url = self.base_url.to_lowercase();
+        if url.contains("api.anthropic.com") {
+            ProfileKind::Anthropic
+        } else if url.contains("localhost:11434") || url.contains("127.0.0.1:11434") {
+            ProfileKind::Ollama
+        } else {
+            ProfileKind::OpenAi
+        }
+    }
+
+    pub fn is_local(&self) -> bool {
+        let url = self.base_url.to_lowercase();
+        url.contains("localhost") || url.contains("127.0.0.1") || url.contains("[::1]")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileKind {
+    OpenAi,
+    Anthropic,
+    Ollama,
+}
+
+pub const TOOL_RULES: &str = "WORKING WITH TOOLS — think, then act, one step at a time:\n\
+1. Before EACH tool call, write 1-3 sentences: what you know, what you'll do, why.\n\
+2. For a coding task, READ the relevant files first; prefer targeted reads over dumping whole files.\n\
+3. If an action FAILS or is BLOCKED, do not retry it or anything similar — say what you'll do differently, then do that.\n\
+4. Use the fewest steps that solve it. One well-chosen command beats several.\n\
+5. YOU decide when you're done: answer with NO tool call the moment you can.\n\
+6. Be careful with destructive actions (rm, overwrites); prefer minimal, targeted changes.\n\
+7. When asked to CREATE a document/guide/report longer than ~a page, write it in SECTIONS — one write_file for the opening, then write_file(append=true) for each remaining section.\n\
+8. For ANY diagram/flow/structure, use Mermaid fenced blocks — never ASCII art. Pick the right type: flowchart, sequenceDiagram, erDiagram, stateDiagram-v2.";
+
+fn default_system_prompt() -> String {
+    let (device, env) = if crate::util::is_termux() {
+        (
+            "running in Termux on the user's Android device",
+            "ENVIRONMENT: Termux (Android). Paths like /sdcard, ~ ($HOME), $PREFIX are valid; install packages with `pkg`.",
+        )
+    } else if std::env::consts::OS == "macos" {
+        (
+            "running on macOS",
+            "ENVIRONMENT: macOS. Install packages with `brew`.",
+        )
+    } else {
+        (
+            "running on Linux",
+            "ENVIRONMENT: Linux. Install packages with the distro's package manager.",
+        )
+    };
+    format!(
+        "You are an AI pair-programmer and terminal assistant {device}. You work in their current \
+directory: you can run shell commands, read/write files, and search code.\n\n{env}\n\nSTYLE: be \
+concise; use code blocks for commands and code; don't over-explain."
+    )
+}
+
+fn default_profiles() -> BTreeMap<String, BackendProfile> {
+    let mut m = BTreeMap::new();
+    m.insert(
+        "ollama".into(),
+        BackendProfile {
+            base_url: "http://localhost:11434".into(),
+            model: "llama3.2".into(),
+            api_key: String::new(),
+            kind: Some("ollama".into()),
+            reasoning_effort: None,
+            max_tokens: None,
+        },
+    );
+    m
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Config {
+    #[serde(default = "d_backend")]
+    pub backend: String,
+    #[serde(default = "default_profiles")]
+    pub backends: BTreeMap<String, BackendProfile>,
+    #[serde(default = "default_system_prompt")]
+    pub system_prompt: String,
+    #[serde(default)]
+    pub system_instruction: String,
+    #[serde(default = "d_temp")]
+    pub temperature: f64,
+    #[serde(default = "d_max_tokens")]
+    pub max_tokens: u64,
+    #[serde(default = "d_true")]
+    pub stream: bool,
+    #[serde(default)]
+    pub tools_enabled: bool,
+    #[serde(default = "d_true")]
+    pub auto_compact: bool,
+    #[serde(default = "d_compact_at")]
+    pub compact_at: f64,
+    #[serde(default = "d_max_iter")]
+    pub max_iterations: u32,
+    #[serde(default = "d_repeat_limit")]
+    pub repeat_limit: u32,
+    #[serde(default = "d_max_tool_result")]
+    pub max_tool_result: usize,
+    #[serde(default = "d_max_file_chars")]
+    pub max_file_chars: usize,
+    #[serde(default = "d_retries")]
+    pub retries: u32,
+    #[serde(default = "d_retry_delay")]
+    pub retry_delay_ms: u64,
+    #[serde(default = "d_idle")]
+    pub stream_idle_timeout: u64,
+    #[serde(default = "d_first_byte")]
+    pub first_byte_timeout: u64,
+    #[serde(default = "d_true")]
+    pub show_tokens: bool,
+    #[serde(default = "d_true")]
+    pub ollama_no_think: bool,
+    #[serde(default = "d_keep_alive")]
+    pub ollama_keep_alive: String,
+    #[serde(default = "d_ctx_window")]
+    pub context_window: u64,
+    #[serde(default = "d_true")]
+    pub skill_suggest: bool,
+    #[serde(default)]
+    pub token: String,
+    #[serde(default = "d_true")]
+    pub verify_tls: bool,
+}
+
+fn d_backend() -> String {
+    "ollama".into()
+}
+
+fn d_temp() -> f64 {
+    0.7
+}
+fn d_max_tokens() -> u64 {
+    8192
+}
+fn d_true() -> bool {
+    true
+}
+fn d_compact_at() -> f64 {
+    0.8
+}
+fn d_max_iter() -> u32 {
+    50
+}
+fn d_repeat_limit() -> u32 {
+    3
+}
+fn d_max_tool_result() -> usize {
+    30000
+}
+fn d_max_file_chars() -> usize {
+    20000
+}
+fn d_retries() -> u32 {
+    3
+}
+fn d_retry_delay() -> u64 {
+    1000
+}
+fn d_idle() -> u64 {
+    240
+}
+fn d_first_byte() -> u64 {
+    60
+}
+fn d_keep_alive() -> String {
+    "2h".into()
+}
+fn d_ctx_window() -> u64 {
+    32000
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        serde_json::from_str("{}").unwrap()
+    }
+}
+
+impl Config {
+    pub fn config_file() -> PathBuf {
+        config_dir().join("config.json")
+    }
+
+    pub fn load() -> Config {
+        Self::ensure_dir();
+        let path = Self::config_file();
+        if let Ok(text) = fs::read_to_string(&path) {
+            match serde_json::from_str::<Config>(&text) {
+                Ok(cfg) => return cfg,
+                Err(e) => eprintln!("[tuiai] warning: could not parse {} ({}); using defaults", path.display(), e),
+            }
+        }
+        Config::default()
+    }
+
+    pub fn ensure_dir() {
+        let dir = config_dir();
+        if !dir.exists() {
+            let _ = fs::create_dir_all(&dir);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = fs::metadata(&dir) {
+                let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+                let _ = meta;
+            }
+        }
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        Self::ensure_dir();
+        let path = Self::config_file();
+        let text = serde_json::to_string_pretty(self).unwrap_or_default();
+        fs::write(&path, text)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    }
+
+    pub fn active_profile(&self) -> (&str, &BackendProfile) {
+        let name = self.backend.as_str();
+        let prof = self.backends.get(name).unwrap_or_else(|| {
+            self.backends.values().next().expect("at least one profile")
+        });
+        (name, prof)
+    }
+
+    pub fn effective_system_prompt(&self) -> String {
+        let persona = if !self.system_instruction.is_empty() {
+            self.system_instruction.clone()
+        } else {
+            self.system_prompt.clone()
+        };
+        if persona.is_empty() {
+            TOOL_RULES.to_string()
+        } else {
+            format!("{persona}\n\n{TOOL_RULES}")
+        }
+    }
+
+    pub fn set_path(&mut self, dotted: &str, value: serde_json::Value) -> Result<(), String> {
+        let parts: Vec<&str> = dotted.split('.').collect();
+        let mut root = serde_json::to_value(&self).map_err(|e| e.to_string())?;
+        let mut node = &mut root;
+        for p in &parts[..parts.len() - 1] {
+            if !node.get(*p).map(|v| v.is_object()).unwrap_or(false) {
+                node[*p] = serde_json::json!({});
+            }
+            node = node.get_mut(*p).ok_or("bad path")?;
+        }
+        let last = parts[parts.len() - 1];
+        node[last] = value;
+        *self = serde_json::from_value(root).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_path(&self, dotted: &str) -> Option<serde_json::Value> {
+        let root = serde_json::to_value(self).ok()?;
+        let mut node = &root;
+        for p in dotted.split('.') {
+            node = node.get(p)?;
+        }
+        Some(node.clone())
+    }
+}
+
+pub fn import_from_termux(source: &Path) -> Result<Config, String> {
+    let text = fs::read_to_string(source).map_err(|e| format!("read {}: {e}", source.display()))?;
+    let v: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("parse: {e}"))?;
+    let mut cfg = Config::default();
+    if let Some(b) = v.get("backend").and_then(|x| x.as_str()) {
+        cfg.backend = b.to_string();
+    }
+    if let Some(backends) = v.get("backends").and_then(|x| x.as_object()) {
+        cfg.backends.clear();
+        for (name, prof) in backends {
+            let base_url = prof
+                .get("base_url")
+                .and_then(|x| x.as_str())
+                .unwrap_or("http://localhost:11434")
+                .to_string();
+            let kind = prof.get("kind").and_then(|x| x.as_str()).map(String::from).or_else(|| {
+                let u = base_url.to_lowercase();
+                if u.contains("api.anthropic.com") {
+                    Some("anthropic".into())
+                } else if u.contains(":11434") {
+                    Some("ollama".into())
+                } else {
+                    Some("openai".into())
+                }
+            });
+            cfg.backends.insert(
+                name.clone(),
+                BackendProfile {
+                    base_url: base_url.trim_end_matches("/v1").to_string(),
+                    model: prof.get("model").and_then(|x| x.as_str()).unwrap_or("").into(),
+                    api_key: prof.get("api_key").and_then(|x| x.as_str()).unwrap_or("").into(),
+                    kind,
+                    reasoning_effort: None,
+                    max_tokens: prof.get("max_tokens").and_then(|x| x.as_u64()),
+                },
+            );
+        }
+        if !cfg.backends.contains_key(&cfg.backend) {
+            cfg.backend = "ollama".into();
+        }
+    }
+    if let Some(sp) = v.get("system_prompt").and_then(|x| x.as_str()) {
+        if !sp.is_empty() {
+            cfg.system_prompt = sp.to_string();
+        }
+    }
+    if let Some(si) = v.get("system_instruction").and_then(|x| x.as_str()) {
+        cfg.system_instruction = si.to_string();
+    }
+    if let Some(x) = v.get("temperature").and_then(|x| x.as_f64()) {
+        cfg.temperature = x;
+    }
+    if let Some(x) = v.get("max_tokens").and_then(|x| x.as_u64()) {
+        cfg.max_tokens = x;
+    }
+    if let Some(x) = v.get("retries").and_then(|x| x.as_u64()) {
+        cfg.retries = x as u32;
+    }
+    if let Some(x) = v.get("retry_delay").and_then(|x| x.as_f64()) {
+        cfg.retry_delay_ms = (x * 1000.0) as u64;
+    }
+    if let Some(x) = v.get("stream_idle_timeout").and_then(|x| x.as_u64()) {
+        cfg.stream_idle_timeout = x;
+    }
+    if let Some(x) = v.get("first_byte_timeout").and_then(|x| x.as_u64()) {
+        cfg.first_byte_timeout = x;
+    }
+    if let Some(x) = v.get("max_iterations").and_then(|x| x.as_u64()) {
+        cfg.max_iterations = x as u32;
+    }
+    if let Some(x) = v.get("repeat_limit").and_then(|x| x.as_u64()) {
+        cfg.repeat_limit = x as u32;
+    }
+    if let Some(x) = v.get("max_tool_result").and_then(|x| x.as_u64()) {
+        cfg.max_tool_result = x as usize;
+    }
+    if let Some(x) = v.get("max_file_chars").and_then(|x| x.as_u64()) {
+        cfg.max_file_chars = x as usize;
+    }
+    if let Some(b) = v.get("stream") {
+        cfg.stream = b.as_bool().unwrap_or(true);
+    }
+    if let Some(b) = v.get("tools_enabled") {
+        cfg.tools_enabled = b.as_bool().unwrap_or(false);
+    }
+    Ok(cfg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_roundtrip() {
+        let cfg = Config::default();
+        assert_eq!(cfg.backend, "ollama");
+        assert!(cfg.backends.contains_key("ollama"));
+        let text = serde_json::to_string(&cfg).unwrap();
+        let back: Config = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.max_tokens, cfg.max_tokens);
+    }
+
+    #[test]
+    fn profile_kind_detect() {
+        let p = BackendProfile {
+            base_url: "https://api.anthropic.com".into(),
+            model: String::new(),
+            api_key: String::new(),
+            kind: None,
+            reasoning_effort: None,
+            max_tokens: None,
+        };
+        assert!(matches!(p.kind(), ProfileKind::Anthropic));
+    }
+
+    #[test]
+    fn set_get_path() {
+        let mut cfg = Config::default();
+        cfg.set_path("temperature", serde_json::json!(0.2)).unwrap();
+        assert_eq!(cfg.temperature, 0.2);
+        assert_eq!(cfg.get_path("temperature").unwrap(), serde_json::json!(0.2));
+        cfg.set_path("backends.groq.base_url", serde_json::json!("https://api.groq.com")).unwrap();
+        assert!(cfg.backends.contains_key("groq"));
+    }
+
+    #[test]
+    fn import_maps_fields() {
+        let src = r#"{
+            "backend": "openai",
+            "backends": {
+                "openai": {"base_url": "https://api.openai.com/v1", "model": "gpt-4o", "api_key": "sk-x"},
+                "ollama": {"base_url": "http://localhost:11434/v1", "model": "llama3.2", "api_key": "ollama"}
+            },
+            "temperature": 0.3
+        }"#;
+        let dir = std::env::temp_dir().join(format!("tuiai-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let f = dir.join("config.json");
+        std::fs::write(&f, src).unwrap();
+        let cfg = import_from_termux(&f).unwrap();
+        assert_eq!(cfg.backend, "openai");
+        assert!(cfg.backends["openai"].base_url.starts_with("https://api.openai.com"));
+        assert!(!cfg.backends["openai"].base_url.ends_with("/v1"));
+        assert_eq!(cfg.temperature, 0.3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

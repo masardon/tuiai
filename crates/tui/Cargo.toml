@@ -1,0 +1,11 @@
+[package]
+name = "tuiai-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tuiai-core = { workspace = true }
+tokio = { workspace = true }
+crossterm = { workspace = true }
+ratatui = { workspace = true }
