@@ -132,8 +132,15 @@ async fn async_main(cli: Cli) {
                 }
             }
         }
-        Some(Command::Graphify { .. }) => {
-            println!("graphify: arrives in phase 2");
+        Some(Command::Graphify { path, mode }) => {
+            let p = std::path::PathBuf::from(&path);
+            match tuiai_core::tools::graphify::graphify(&p, &mode) {
+                Ok(out) => println!("{out}"),
+                Err(e) => {
+                    eprintln!("{}", e.0);
+                    std::process::exit(1);
+                }
+            }
         }
         Some(Command::Mermaid { .. }) => {
             println!("mermaid: arrives in phase 5");

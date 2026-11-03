@@ -1,0 +1,419 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use super::ToolError;
+
+pub type CmdResult = Result<String, ToolError>;
+
+const PLAN_ALLOWED: &[&str] = &[
+    "ls", "cat", "head", "tail", "grep", "find", "wc", "sort", "uniq", "cut", "file", "stat",
+    "du", "df", "diff", "echo", "pwd", "which", "printenv", "tree", "ps", "uname", "date", "git",
+];
+
+const GIT_RO: &[&str] = &[
+    "status", "diff", "log", "show", "branch", "tag", "remote", "blame", "shortlog", "describe",
+    "rev-list", "rev-parse", "ls-files", "grep",
+];
+
+const METACHARS: &[char] = &['>', '<', '&', ';', '$', '`', '\\', '{', '}', '(', ')', '\n', '\r'];
+
+fn cmd_blocked_flags(cmd: &str) -> &'static [&'static str] {
+    match cmd {
+        "sort" => &["-o", "--output"],
+        "date" => &["-s", "--set"],
+        "find" => &["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprintf", "-fls"],
+        "git" => &["-c", "--output"],
+        _ => &[],
+    }
+}
+
+fn output_writing_arg(arg: &str) -> bool {
+    arg == "--output" || arg.starts_with("--output=") || arg.starts_with("-o=")
+}
+
+pub fn is_sensitive_path(path: &str) -> bool {
+    let filename = path.rsplit('/').next().unwrap_or(path);
+    for s in [".ssh/", ".aws/", ".git/credentials", ".netrc", ".gnupg/", "tuiai/config.json", "termux-ai/config.json", "/proc/self"] {
+        if path.contains(s) {
+            return true;
+        }
+    }
+    if filename == ".env" || filename.starts_with(".env.") {
+        return true;
+    }
+    if filename.contains("id_rsa") {
+        return true;
+    }
+    false
+}
+
+pub fn tokenize(input: &str) -> Result<Vec<(String, bool)>, ToolError> {
+    let mut tokens = vec![];
+    let mut cur = String::new();
+    let _quoted = false;
+    let mut quote_char = ' ';
+    let mut in_quote = false;
+    let mut started = false;
+    for ch in input.chars() {
+        if in_quote {
+            if ch == quote_char {
+                in_quote = false;
+                tokens.push((std::mem::take(&mut cur), true));
+                started = false;
+            } else {
+                cur.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' => {
+                if !cur.is_empty() {
+                    tokens.push((std::mem::take(&mut cur), false));
+                }
+                in_quote = true;
+                quote_char = ch;
+                started = true;
+            }
+            c if c.is_whitespace() => {
+                if !cur.is_empty() {
+                    tokens.push((std::mem::take(&mut cur), false));
+                    started = false;
+                } else if started {
+                    tokens.push((String::new(), true));
+                    started = false;
+                }
+            }
+            c => {
+                cur.push(c);
+            }
+        }
+    }
+    if in_quote {
+        return Err(ToolError::s("Error: unbalanced quotes in command."));
+    }
+    if !cur.is_empty() {
+        tokens.push((cur, false));
+    }
+    Ok(tokens)
+}
+
+fn check_arg(cmd: &str, arg: &str) -> Result<(), ToolError> {
+    if output_writing_arg(arg) {
+        return Err(ToolError::s(format!(
+            "Error: '{arg}' writes files — output redirection is not allowed in Plan mode."
+        )));
+    }
+    let expanded = expand_short(arg);
+    for flag in &expanded {
+        if cmd_blocked_flags(cmd).contains(&flag.as_str()) {
+            return Err(ToolError::s(format!(
+                "Error: flag '{flag}' on '{cmd}' is blocked in Plan mode (mutating)."
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn expand_short(arg: &str) -> Vec<String> {
+    if arg.len() > 2 && arg.starts_with('-') && !arg.starts_with("--") {
+        arg[1..].chars().map(|c| format!("-{c}")).collect()
+    } else {
+        vec![arg.to_string()]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Segment {
+    pub argv: Vec<String>,
+}
+
+pub fn plan_check(command: &str) -> Result<Vec<Segment>, ToolError> {
+    let tokens = tokenize(command)?;
+    let mut segments: Vec<Vec<String>> = vec![vec![]];
+    for (tok, quoted) in tokens {
+        if tok == "|" && !quoted {
+            segments.push(vec![]);
+            continue;
+        }
+        if !quoted {
+            if tok.is_empty() {
+                return Err(ToolError::s("Error: empty argument."));
+            }
+            if tok.chars().any(|c| METACHARS.contains(&c)) {
+                return Err(ToolError::s(format!(
+                    "Error: shell metacharacter in '{tok}' is not allowed in Plan mode (commands run without a shell)."
+                )));
+            }
+        }
+        segments.last_mut().unwrap().push(tok);
+    }
+    let mut checked = vec![];
+    for seg in segments {
+        if seg.is_empty() {
+            return Err(ToolError::s("Error: empty pipe segment."));
+        }
+        let prog = &seg[0];
+        if prog.contains('/') || prog.contains('\\') || prog.starts_with('~') || prog.starts_with('.') {
+            return Err(ToolError::s(format!(
+                "Error: program name '{prog}' must be a bare command name resolved via PATH (paths are not allowed in Plan mode)."
+            )));
+        }
+        if !PLAN_ALLOWED.contains(&prog.as_str()) {
+            return Err(ToolError::s(format!(
+                "Error: '{prog}' is not on the Plan-mode allowlist (read-only inspection commands only)."
+            )));
+        }
+        if which(prog).is_none() {
+            return Err(ToolError::s(format!("Error: '{prog}' not found on PATH.")));
+        }
+        let args = &seg[1..];
+        if prog == "git" {
+            check_git(args)?;
+        } else if ["cat", "head", "tail", "grep", "diff", "file", "stat", "find"].contains(&prog.as_str()) {
+            for a in args {
+                if !a.starts_with('-') && is_sensitive_path(a) {
+                    return Err(ToolError::s(format!(
+                        "Error: '{a}' looks like it contains secrets — not readable in Plan mode."
+                    )));
+                }
+            }
+        }
+        for a in args {
+            check_arg(prog, a)?;
+        }
+        checked.push(Segment { argv: seg });
+    }
+    Ok(checked)
+}
+
+fn check_git(args: &[String]) -> Result<(), ToolError> {
+    let mut i = 0;
+    let mut subcommand: Option<&str> = None;
+    while i < args.len() {
+        let a = &args[i];
+        if a == "-C" {
+            if i + 1 >= args.len() {
+                return Err(ToolError::s("Error: git -C requires a path."));
+            }
+            if is_sensitive_path(&args[i + 1]) {
+                return Err(ToolError::s("Error: sensitive path blocked."));
+            }
+            i += 2;
+            continue;
+        }
+        if a.starts_with('-') {
+            if output_writing_arg(a) || a == "-c" {
+                return Err(ToolError::s(format!("Error: git flag '{a}' is blocked in Plan mode.")));
+            }
+            i += 1;
+            continue;
+        }
+        subcommand = Some(a);
+        break;
+    }
+    let sub = subcommand.ok_or_else(|| ToolError::s("Error: git requires a subcommand."))?;
+    if !GIT_RO.contains(&sub) {
+        return Err(ToolError::s(format!(
+            "Error: 'git {sub}' is not read-only; only {:?} are allowed in Plan mode.",
+            GIT_RO
+        )));
+    }
+    for a in &args[i + 1..] {
+        check_arg("git", a)?;
+    }
+    Ok(())
+}
+
+pub fn which(prog: &str) -> Option<PathBuf> {
+    if prog.is_empty() || prog.contains('/') {
+        return None;
+    }
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join(prog);
+        if is_executable(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn is_executable(p: &PathBuf) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        match std::fs::metadata(p) {
+            Ok(m) => m.is_file() && (m.permissions().mode() & 0o111 != 0),
+            Err(_) => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        p.extension().map(|e| e == "exe").unwrap_or(false) && p.is_file()
+    }
+}
+
+pub async fn run_plan(command: &str, cwd: &std::path::Path, timeout: Duration) -> CmdResult {
+    let segments = plan_check(command)?;
+    let cwd = cwd.to_path_buf();
+    tokio::task::spawn_blocking(move || run_plan_blocking(&segments, &cwd, timeout))
+        .await
+        .map_err(|e| ToolError::s(format!("Error: join: {e}")))?
+}
+
+fn run_plan_blocking(segments: &[Segment], cwd: &std::path::Path, timeout: Duration) -> CmdResult {
+    use std::process::{Command, Stdio};
+    let mut children: Vec<std::process::Child> = vec![];
+    let mut prev_stdout: Option<std::process::ChildStdout> = None;
+    let n = segments.len();
+    for (i, seg) in segments.iter().enumerate() {
+        let mut cmd = Command::new(&seg.argv[0]);
+        cmd.args(&seg.argv[1..]).current_dir(cwd);
+        cmd.stdin(prev_stdout.take().map(Stdio::from).unwrap_or_else(Stdio::null));
+        cmd.stdout(if i == n - 1 { Stdio::piped() } else { Stdio::piped() });
+        cmd.stderr(Stdio::piped());
+        let child = cmd
+            .spawn()
+            .map_err(|e| ToolError::s(format!("Error: spawn {}: {e}", seg.argv[0])))?;
+        let mut child = child;
+        prev_stdout = child.stdout.take();
+        children.push(child);
+    }
+    let deadline = std::time::Instant::now() + timeout;
+    let mut out_bytes: Vec<u8> = vec![];
+    if let Some(mut so) = prev_stdout {
+        use std::io::Read;
+        let mut buf = [0u8; 8192];
+        loop {
+            if std::time::Instant::now() > deadline {
+                kill_children(&mut children);
+                return Err(ToolError::s(format!("Error: command timed out after {}s.", timeout.as_secs())));
+            }
+            match so.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if out_bytes.len() < 200_000 {
+                        out_bytes.extend_from_slice(&buf[..n]);
+                    }
+                    if out_bytes.len() >= 200_000 {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    kill_children(&mut children);
+                    return Err(ToolError::s(format!("Error: read: {e}")));
+                }
+            }
+        }
+    }
+    let mut stderr_text = String::new();
+    if let Some(last) = children.last_mut() {
+        if let Some(mut se) = last.stderr.take() {
+            use std::io::Read;
+            let mut buf = vec![0u8; 65_536];
+            if let Ok(n) = se.read(&mut buf) {
+                stderr_text = String::from_utf8_lossy(&buf[..n]).into_owned();
+            }
+        }
+    }
+    for child in children.iter_mut() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let mut text = String::from_utf8_lossy(&out_bytes).into_owned();
+    if text.len() >= 200_000 {
+        text.push_str("\n…(truncated at 200KB)");
+    }
+    if text.trim().is_empty() && !stderr_text.trim().is_empty() {
+        text.push_str(&stderr_text);
+    }
+    Ok(text)
+}
+
+fn kill_children(children: &mut [std::process::Child]) {
+    for child in children.iter_mut() {
+        let pid = child.id() as i32;
+        #[cfg(unix)]
+        unsafe {
+            let pgid = libc::getpgid(pid);
+            let target = if pgid > 0 { -pgid } else { pid };
+            libc::kill(target, libc::SIGKILL);
+        }
+        let _ = child.kill();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check_err(cmd: &str) -> String {
+        plan_check(cmd).unwrap_err().0
+    }
+
+    #[test]
+    fn allows_safe_inspection() {
+        let segs = plan_check("ls -la src").unwrap();
+        assert_eq!(segs[0].argv, vec!["ls", "-la", "src"]);
+        assert!(plan_check("cat main.py").is_ok());
+        assert!(plan_check("grep -n foo bar.txt").is_ok());
+        assert!(plan_check("git status").is_ok());
+        assert!(plan_check("git -C ../repo log --oneline -5").is_ok());
+        assert!(plan_check("cat f | grep x | wc -l").is_ok());
+        assert!(plan_check("grep '{' file.py").is_ok());
+    }
+
+    #[test]
+    fn rejects_path_qualified_programs() {
+        assert!(check_err("~/bin/cat x").contains("bare command name"));
+        assert!(check_err("./git log").contains("bare command name"));
+        assert!(check_err("/bin/sh -c x").contains("bare command name"));
+        assert!(plan_check("cat x").is_ok());
+    }
+
+    #[test]
+    fn rejects_metachars_and_interpreters() {
+        assert!(plan_check("cat a > b").is_err());
+        assert!(plan_check("cat a && cat b").is_err());
+        assert!(plan_check("python3 -c 'x'").is_err());
+        assert!(plan_check("bash -c ls").is_err());
+        assert!(plan_check("echo $HOME").is_err());
+        assert!(plan_check("cat `which x`").is_err());
+        assert!(plan_check("ls;\nrm -rf /").is_err());
+    }
+
+    #[test]
+    fn rejects_output_writing_flags() {
+        assert!(check_err("diff a b --output=/tmp/x").contains("writes files"));
+        assert!(check_err("sort -ro /tmp/x f").contains("blocked"));
+        assert!(check_err("sort --output=/tmp/x f").contains("writes files"));
+        assert!(plan_check("git diff --output=/tmp/x").is_err());
+        assert!(plan_check("git log --output=/tmp/x").is_err());
+        assert!(check_err("date -s 2020-01-01").contains("blocked"));
+    }
+
+    #[test]
+    fn rejects_git_mutations_and_config_exec() {
+        assert!(check_err("git commit -m x").contains("not read-only"));
+        assert!(check_err("git push").contains("not read-only"));
+        assert!(plan_check("git -c core.fsmonitor=x status").is_err());
+        assert!(plan_check("git status").is_ok());
+    }
+
+    #[test]
+    fn rejects_sensitive_paths() {
+        assert!(check_err("cat ~/.ssh/id_rsa").contains("secrets"));
+        assert!(check_err("cat .env").contains("secrets"));
+        assert!(plan_check("cat src/.environment-setup.md").is_ok());
+    }
+
+    #[test]
+    fn tokenizer_handles_quotes() {
+        let toks = tokenize(r#"grep "two words" 'a b' plain"#).unwrap();
+        assert_eq!(toks[0], ("grep".into(), false));
+        assert_eq!(toks[1], ("two words".into(), true));
+        assert_eq!(toks[2], ("a b".into(), true));
+        assert_eq!(toks[3], ("plain".into(), false));
+        assert!(tokenize("cat 'unbalanced").is_err());
+    }
+}
