@@ -166,6 +166,10 @@ pub struct Config {
     #[serde(default = "d_true")]
     pub skill_suggest: bool,
     #[serde(default)]
+    pub extended_thinking: bool,
+    #[serde(default = "d_think_budget")]
+    pub thinking_budget: u64,
+    #[serde(default)]
     pub token: String,
     #[serde(default = "d_true")]
     pub verify_tls: bool,
@@ -216,6 +220,9 @@ fn d_keep_alive() -> String {
 }
 fn d_ctx_window() -> u64 {
     32000
+}
+fn d_think_budget() -> u64 {
+    8000
 }
 
 impl Default for Config {

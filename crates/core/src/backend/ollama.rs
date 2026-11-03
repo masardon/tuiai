@@ -1,0 +1,386 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use futures::StreamExt;
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
+
+use super::sse::LineBuffer;
+use super::*;
+
+pub struct Ollama {
+    pub profile: String,
+    pub base_url: String,
+    pub model: String,
+    pub client: reqwest::Client,
+    pub cfg_retries: u32,
+    pub cfg_retry_delay_ms: u64,
+    pub idle_timeout: u64,
+    pub no_think: bool,
+    pub keep_alive: String,
+    pub max_tokens: Option<u64>,
+    pub global_max_tokens: u64,
+    pub temperature: f64,
+    pub cache_thinking: tokio::sync::Mutex<std::collections::HashSet<String>>,
+}
+
+impl Ollama {
+    fn url(&self, path: &str) -> String {
+        let base = self.base_url.trim_end_matches('/');
+        format!("{base}{path}")
+    }
+
+    async fn is_thinking_model(&self, model: &str) -> bool {
+        {
+            let cache = self.cache_thinking.lock().await;
+            if cache.contains(model) {
+                return true;
+            }
+        }
+        let url = self.url("/api/show");
+        let body = json!({"name": model});
+        let thinking = async {
+            let resp = self.client.post(url).json(&body).timeout(Duration::from_secs(10)).send().await.ok()?;
+            let v: Value = resp.json().await.ok()?;
+            let caps = v.get("capabilities").and_then(|c| c.as_array())?;
+            let cap_think = caps.iter().any(|c| c.as_str() == Some("thinking"));
+            let info_think = v
+                .get("model_info")?
+                .as_object()?
+                .keys()
+                .any(|k| k.ends_with("thinking") || k.contains("thinking"));
+            Some(cap_think || info_think)
+        }
+        .await
+        .unwrap_or(false);
+        if thinking {
+            self.cache_thinking.lock().await.insert(model.to_string());
+        }
+        thinking
+    }
+
+    fn build_body(&self, req: &ChatRequest, no_think: bool) -> Value {
+        let mut messages = vec![];
+        for m in &req.messages {
+            let entry = match m.role {
+                Role::System => json!({"role": "system", "content": m.content}),
+                Role::User => json!({"role": "user", "content": m.content}),
+                Role::Assistant => {
+                    let calls: Vec<Value> = m
+                        .tool_calls
+                        .iter()
+                        .map(|c| {
+                            let args = serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
+                            json!({"function": {"name": c.name, "arguments": args}})
+                        })
+                        .collect();
+                    let mut e = json!({"role": "assistant", "content": m.content});
+                    if !calls.is_empty() {
+                        e["tool_calls"] = Value::Array(calls);
+                    }
+                    e
+                }
+                Role::Tool => {
+                    json!({"role": "tool", "content": m.content})
+                }
+            };
+            messages.push(entry);
+        }
+        let model = req.model_override.clone().unwrap_or_else(|| self.model.clone());
+        let mut body = json!({
+            "model": model,
+            "messages": messages,
+            "stream": true,
+            "keep_alive": self.keep_alive,
+        });
+        if !req.tools.is_empty() {
+            body["tools"] = Value::Array(
+                req.tools
+                    .iter()
+                    .map(|t| {
+                        json!({
+                            "type": "function",
+                            "function": {
+                                "name": t.name,
+                                "description": t.description,
+                                "parameters": t.parameters,
+                            }
+                        })
+                    })
+                    .collect(),
+            );
+        }
+        if no_think {
+            body["think"] = Value::Bool(false);
+        }
+        if let Some(mt) = req.max_tokens.or(self.max_tokens).or(Some(self.global_max_tokens)) {
+            if mt > 0 {
+                body["options"] = json!({"temperature": req.temperature.unwrap_or(self.temperature), "num_predict": mt});
+            }
+        }
+        body
+    }
+
+    pub async fn chat_stream(&self, req: ChatRequest) -> Result<EventRx, BError> {
+        let model = req.model_override.clone().unwrap_or_else(|| self.model.clone());
+        let no_think = self.no_think && self.is_thinking_model(&model).await;
+        let body = self.build_body(&req, no_think);
+        let resp = send_with_retry(
+            |b| self.client.post(self.url("/api/chat")).json(b),
+            body,
+            self.cfg_retries,
+            self.cfg_retry_delay_ms,
+            &[],
+        )
+        .await?;
+        let (tx, rx) = mpsc::channel(64);
+        let idle = Duration::from_secs(self.idle_timeout.max(5));
+        tokio::spawn(async move {
+            if let Err(e) = pump_ollama(resp, tx.clone(), idle).await {
+                let _ = tx.send(Err(e)).await;
+            }
+        });
+        Ok(rx)
+    }
+
+    pub async fn chat_once(&self, req: ChatRequest) -> Result<String, BError> {
+        let mut rx = self.chat_stream(req).await?;
+        let mut out = String::new();
+        while let Some(evt) = rx.recv().await {
+            match evt {
+                Ok(StreamEvent::Text(t)) => out.push_str(&t),
+                Ok(StreamEvent::Finish(_)) => break,
+                Err(e) => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn list_models(&self) -> Vec<String> {
+        let url = self.url("/api/tags");
+        match self.client.get(url).timeout(Duration::from_secs(8)).send().await {
+            Ok(resp) if resp.status().is_success() => match resp.json::<Value>().await {
+                Ok(v) => v
+                    .get("models")
+                    .and_then(|m| m.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|m| m.get("name").and_then(|n| n.as_str()))
+                            .map(String::from)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                Err(_) => vec![],
+            },
+            _ => vec![],
+        }
+    }
+}
+
+async fn pump_ollama(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamEvent, BError>>, idle: Duration) -> Result<(), BError> {
+    let mut lb = LineBuffer::default();
+    let mut stream = resp.bytes_stream();
+    let mut saw_content = false;
+    loop {
+        let chunk = tokio::time::timeout(idle, stream.next()).await;
+        let chunk = match chunk {
+            Err(_) => return Err(BError::transient("stream idle (stream_idle_timeout)")),
+            Ok(c) => c,
+        };
+        let bytes = match chunk {
+            None => break,
+            Some(Err(e)) => return Err(BError::transient(format!("stream dropped: {e}"))),
+            Some(Ok(b)) => b,
+        };
+        for line in lb.push(&bytes) {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let Ok(evt) = serde_json::from_str::<Value>(&line) else { continue };
+            if let Some(err) = evt.get("error") {
+                let msg = err.as_str().unwrap_or(&err.to_string()).to_string();
+                return Err(BError { message: format!("ollama error: {msg}"), transient: false, retry_after: None });
+            }
+            let msg = evt.get("message").cloned().unwrap_or(Value::Null);
+            if let Some(text) = msg.get("content").and_then(|c| c.as_str()) {
+                if !text.is_empty() {
+                    saw_content = true;
+                    let _ = tx.send(Ok(StreamEvent::Text(text.to_string()))).await;
+                }
+            }
+            if let Some(think) = msg.get("thinking").and_then(|c| c.as_str()) {
+                if !think.is_empty() {
+                    let _ = tx.send(Ok(StreamEvent::Thinking(think.to_string()))).await;
+                }
+            }
+            if let Some(calls) = msg.get("tool_calls").and_then(|c| c.as_array()) {
+                for (i, call) in calls.iter().enumerate() {
+                    let func = call.get("function").cloned().unwrap_or(Value::Null);
+                    let name = func.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    saw_content = true;
+                    let id = format!("call_{i}_{name}");
+                    let args = match func.get("arguments") {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(other) if !other.is_null() => other.to_string(),
+                        _ => "{}".to_string(),
+                    };
+                    let _ = tx.send(Ok(StreamEvent::ToolCallStart { index: i, id: id.clone(), name: name.clone() })).await;
+                    let _ = tx.send(Ok(StreamEvent::ToolCallDelta { index: i, json: args })).await;
+                }
+            }
+            if evt.get("done").and_then(|d| d.as_bool()).unwrap_or(false) {
+                let input = evt.get("prompt_eval_count").and_then(|x| x.as_u64()).unwrap_or(0);
+                let output = evt.get("eval_count").and_then(|x| x.as_u64()).unwrap_or(0);
+                if input > 0 || output > 0 {
+                    let _ = tx.send(Ok(StreamEvent::Usage { input, output })).await;
+                }
+                let reason = evt.get("done_reason").and_then(|r| r.as_str()).unwrap_or("stop");
+                let finish = match reason {
+                    "stop" | "end_turn" => FinishReason::Stop,
+                    "length" => FinishReason::Length,
+                    "tools" => FinishReason::ToolUse,
+                    other => FinishReason::Other(other.to_string()),
+                };
+                let _ = tx.send(Ok(StreamEvent::Finish(finish))).await;
+                return Ok(());
+            }
+        }
+    }
+    if saw_content {
+        let _ = tx.send(Ok(StreamEvent::Finish(FinishReason::Other("stream ended".into())))).await;
+        Ok(())
+    } else {
+        Err(BError::transient("empty response from ollama (no content before stream end)"))
+    }
+}
+
+pub struct OllamaMgr {
+    pub base_url: String,
+}
+
+impl Default for OllamaMgr {
+    fn default() -> Self {
+        OllamaMgr { base_url: "http://localhost:11434".into() }
+    }
+}
+
+fn pid_file() -> PathBuf {
+    crate::config::config_dir().join("ollama.pid")
+}
+
+impl OllamaMgr {
+    pub async fn status(&self) -> bool {
+        let url = format!("{}/api/tags", self.base_url.trim_end_matches('/'));
+        matches!(
+            reqwest::get(url).await.map(|r| r.status().is_success()),
+            Ok(true)
+        )
+    }
+
+    pub async fn start(&self) -> Result<String, String> {
+        if self.status().await {
+            return Ok("already running".into());
+        }
+        let log_path = crate::config::config_dir().join("ollama.log");
+        let log = std::fs::File::create(&log_path).map_err(|e| e.to_string())?;
+        let errlog = log.try_clone().map_err(|e| e.to_string())?;
+        let mut cmd = tokio::process::Command::new("ollama");
+        cmd.arg("serve").stdout(log).stderr(errlog);
+        #[cfg(unix)]
+        {
+            cmd.process_group(0);
+        }
+        let child = cmd.spawn().map_err(|e| format!("failed to spawn `ollama serve`: {e} (is ollama installed?)"))?;
+        let pid = child.id().unwrap_or(0);
+        std::fs::write(pid_file(), pid.to_string()).ok();
+        for _ in 0..30 {
+            if self.status().await {
+                return Ok(format!("started (pid {pid})"));
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        Err("started but /api/tags not reachable after 15s (check `ollama serve` in a shell)".into())
+    }
+
+    pub async fn stop(&self) -> Result<String, String> {
+        let text = std::fs::read_to_string(pid_file()).map_err(|_| "no pid file — server not managed by tuiai".to_string())?;
+        let pid: i32 = text.trim().parse().map_err(|_| "corrupt pid file".to_string())?;
+        #[cfg(unix)]
+        {
+            let cmdline = std::fs::read_to_string(format!("/proc/{pid}/cmdline"))
+                .map(|c| c.replace('\0', " "))
+                .unwrap_or_default();
+            if !cmdline.contains("ollama") {
+                std::fs::remove_file(pid_file()).ok();
+                return Err(format!("pid {pid} is not ollama anymore ({cmdline:?}); refusing to kill"));
+            }
+            unsafe {
+                let pgid = libc::getpgid(pid);
+                let target = if pgid > 0 { -pgid } else { pid };
+                libc::kill(target, libc::SIGTERM);
+            }
+            for _ in 0..10 {
+                if !std::path::Path::new(&format!("/proc/{pid}")).exists() {
+                    std::fs::remove_file(pid_file()).ok();
+                    return Ok(format!("stopped (pid {pid})"));
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            unsafe {
+                let pgid = libc::getpgid(pid);
+                let target = if pgid > 0 { -pgid } else { pid };
+                libc::kill(target, libc::SIGKILL);
+            }
+            std::fs::remove_file(pid_file()).ok();
+            Ok(format!("stopped (pid {pid}, SIGKILL after SIGTERM)"))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = pid;
+            Err("stop is unix-only".into())
+        }
+    }
+
+    pub async fn pull<F: Fn(String) + Send + 'static>(&self, model: &str, progress: F) -> Result<String, String> {
+        if !self.status().await {
+            self.start().await?;
+        }
+        let url = format!("{}/api/pull", self.base_url.trim_end_matches('/'));
+        let client = reqwest::Client::new();
+        let resp = client
+            .post(url)
+            .json(&json!({"name": model, "stream": true}))
+            .timeout(Duration::from_secs(3600))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut stream = resp.bytes_stream();
+        let mut lb = LineBuffer::default();
+        let mut last_status = String::new();
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk.map_err(|e| e.to_string())?;
+            for line in lb.push(&bytes) {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+                if let Some(err) = v.get("error").and_then(|e| e.as_str()) {
+                    return Err(err.to_string());
+                }
+                if let Some(status) = v.get("status").and_then(|s| s.as_str()) {
+                    last_status = status.to_string();
+                    let done_pct = match (v.get("completed").and_then(|c| c.as_u64()), v.get("total").and_then(|t| t.as_u64())) {
+                        (Some(c), Some(t)) if t > 0 => format!(" ({}%)", c * 100 / t),
+                        _ => String::new(),
+                    };
+                    progress(format!("{status}{done_pct}"));
+                }
+            }
+        }
+        Ok(last_status)
+    }
+}
