@@ -18,3 +18,7 @@ serde_json = { workspace = true }
 futures = { workspace = true }
 crossterm = { workspace = true }
 ratatui = { workspace = true }
+
+[[test]]
+name = "cli_units"
+path = "tests/cli_units.rs"

@@ -1,3 +1,6 @@
+mod run_cmd;
+mod skills_cmd;
+
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -86,14 +89,37 @@ async fn async_main(cli: Cli) {
                 std::process::exit(1);
             }
         }
-        Some(Command::Run { .. }) => {
-            println!("run: arrives in phase 4");
+        Some(Command::Run {
+            prompt,
+            json,
+            model,
+            tools,
+            yes,
+            session,
+            skill,
+        }) => {
+            let code = run_cmd::run(run_cmd::RunArgs {
+                prompt_args: prompt,
+                json,
+                model,
+                tools,
+                yes,
+                session,
+                skill,
+            })
+            .await;
+            std::process::exit(code);
         }
-        Some(Command::Serve { .. }) => {
-            println!("serve: arrives in phase 4");
+        Some(Command::Serve { port, token }) => {
+            let cfg = tuiai_core::config::Config::load();
+            if let Err(e) = tuiai_server::http::serve(cfg, port, token).await {
+                eprintln!("serve error: {e}");
+                std::process::exit(1);
+            }
         }
         Some(Command::Mcp {}) => {
-            println!("mcp: arrives in phase 4");
+            let code = tuiai_server::mcp::run_stdio().await;
+            std::process::exit(code);
         }
         Some(Command::Ollama { cmd }) => {
             let mgr = tuiai_core::backend::ollama::OllamaMgr::default();
