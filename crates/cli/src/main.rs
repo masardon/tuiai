@@ -80,7 +80,11 @@ fn main() {
 async fn async_main(cli: Cli) {
     match cli.command {
         None => {
-            println!("TuiAi TUI: arrives in phase 3");
+            let cfg = tuiai_core::config::Config::load();
+            if let Err(e) = tuiai_tui::run(cfg).await {
+                eprintln!("tui error: {e}");
+                std::process::exit(1);
+            }
         }
         Some(Command::Run { .. }) => {
             println!("run: arrives in phase 4");

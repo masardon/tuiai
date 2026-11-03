@@ -1,1 +1,289 @@
-pub fn placeholder() {}
+mod app;
+mod markdown;
+mod ui;
+
+use std::time::Duration;
+
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
+use futures::StreamExt;
+use ratatui::backend::CrosstermBackend;
+use ratatui::Terminal;
+
+use app::{App, Popup};
+use tuiai_core::config::Config;
+use tuiai_core::protocol::{AgentEvent, Level};
+
+pub async fn run(cfg: Config) -> std::io::Result<()> {
+    let mut terminal = setup()?;
+    let res = event_loop(&mut terminal, cfg).await;
+    restore(terminal)?;
+    res
+}
+
+fn setup() -> std::io::Result<Terminal<CrosstermBackend<std::io::Stdout>>> {
+    crossterm::terminal::enable_raw_mode()?;
+    crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen, crossterm::event::EnableMouseCapture)?;
+    let backend = CrosstermBackend::new(std::io::stdout());
+    Terminal::new(backend)
+}
+
+fn restore(mut terminal: Terminal<CrosstermBackend<std::io::Stdout>>) -> std::io::Result<()> {
+    crossterm::execute!(std::io::stdout(), crossterm::event::DisableMouseCapture, crossterm::terminal::LeaveAlternateScreen)?;
+    crossterm::terminal::disable_raw_mode()?;
+    terminal.show_cursor()
+}
+
+async fn event_loop(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, cfg: Config) -> std::io::Result<()> {
+    let mut app = App::new(cfg);
+    {
+        let note = {
+            let mut g = app.agent.lock().await;
+            g.ensure_session(None)
+        };
+        if let Some(note) = note {
+            app.push_system(&note);
+        }
+    }
+    let mut events = crossterm::event::EventStream::new();
+    let mut tick = tokio::time::interval(Duration::from_millis(120));
+    loop {
+        terminal.draw(|f| ui::draw(f, &mut app))?;
+        tokio::select! {
+            _ = tick.tick() => {
+                app.spinner = app.spinner.wrapping_add(1);
+                app.sync_labels();
+            }
+            Some(Ok(ev)) = events.next() => {
+                match ev {
+                    Event::Key(key) => {
+                        if handle_key(&mut app, key).await {
+                            break;
+                        }
+                    }
+                    Event::Mouse(m) => match m.kind {
+                        MouseEventKind::ScrollUp => { app.scroll = app.scroll.saturating_sub(3); }
+                        MouseEventKind::ScrollDown => { app.scroll = app.scroll.saturating_add(3); }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            Some(event) = async {
+                match app.ev_rx.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                handle_agent_event(&mut app, event).await;
+            }
+        }
+        if app.should_quit {
+            break;
+        }
+    }
+    let _ = app.agent.lock().await.cfg.save();
+    Ok(())
+}
+
+async fn handle_agent_event(app: &mut App, event: AgentEvent) {
+    match event {
+        AgentEvent::TurnStart => {
+            app.start_assistant();
+            app.scroll = u16::MAX;
+        }
+        AgentEvent::TextDelta { text } => {
+            app.append_assistant(&text);
+            app.scroll = u16::MAX;
+        }
+        AgentEvent::ThinkingDelta { .. } => {
+            app.streaming_note = Some("thinking…".into());
+        }
+        AgentEvent::ToolStart { name, preview, .. } => {
+            app.push_tool(&name, &preview);
+            app.streaming_note = Some(format!("{name}…"));
+            app.scroll = u16::MAX;
+        }
+        AgentEvent::ToolResult { ok, name, result, .. } => {
+            app.push_tool_result(ok, &name, &result);
+            app.streaming_note = None;
+        }
+        AgentEvent::Notice { level, message } => {
+            app.push_notice(level, &message);
+        }
+        AgentEvent::ConfirmRequired { id, calls } => {
+            let lines = app.confirm_lines(&calls);
+            app.popup = Popup::Confirm { id, lines, selected: 0 };
+        }
+        AgentEvent::Usage { input_tokens, output_tokens, .. } => {
+            app.last_usage = Some((input_tokens, output_tokens));
+        }
+        AgentEvent::Changed { files } => {
+            app.push_changed(&files);
+        }
+        AgentEvent::TurnEnd { .. } => {
+            app.finish_assistant();
+            app.turn_active = false;
+            app.ev_rx = None;
+            app.confirm_tx = None;
+            app.streaming_note = None;
+            app.scroll = u16::MAX;
+        }
+        AgentEvent::Fatal { message } => {
+            app.push_notice(Level::Error, &message);
+        }
+    }
+}
+
+async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
+    if key.kind == crossterm::event::KeyEventKind::Release {
+        return false;
+    }
+    match &mut app.popup {
+        Popup::Confirm { selected, .. } => {
+            match key.code {
+                KeyCode::Char('y') | KeyCode::Char('Y') => app.confirm(true, false).await,
+                KeyCode::Char('a') | KeyCode::Char('A') => app.confirm(true, true).await,
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Enter => app.confirm(false, false).await,
+                KeyCode::Up => *selected = selected.saturating_sub(1),
+                KeyCode::Down => *selected += 1,
+                _ => {}
+            }
+            return false;
+        }
+        Popup::Models { items, selected } => {
+            let len = items.len();
+            match key.code {
+                KeyCode::Esc => app.popup = Popup::None,
+                KeyCode::Up => *selected = selected.saturating_sub(1),
+                KeyCode::Down => *selected = (*selected + 1).min(len.saturating_sub(1)),
+                KeyCode::Enter => {
+                    if let Some(name) = items.get(*selected).cloned() {
+                        let changed = {
+                            let mut g = app.agent.lock().await;
+                            match g.set_model(&name) {
+                                Ok(()) => {
+                                    app.window = g.provider.window(&g.cfg);
+                                    let _ = g.cfg.save();
+                                    true
+                                }
+                                Err(_) => false,
+                            }
+                        };
+                        if changed {
+                            app.push_system(&format!("[model → {name}]"));
+                        }
+                    }
+                    app.popup = Popup::None;
+                }
+                _ => {}
+            }
+            return false;
+        }
+        Popup::Sessions { items, ids, selected } => {
+            let len = items.len();
+            match key.code {
+                KeyCode::Esc => app.popup = Popup::None,
+                KeyCode::Up => *selected = selected.saturating_sub(1),
+                KeyCode::Down => *selected = (*selected + 1).min(len.saturating_sub(1)),
+                KeyCode::Enter => {
+                    if let Some(id) = ids.get(*selected).cloned() {
+                        {
+                            let mut g = app.agent.lock().await;
+                            g.load_conv(&id);
+                        }
+                        app.transcript.clear();
+                        app.push_system("[session loaded — history in model context; transcript cleared]");
+                    }
+                    app.popup = Popup::None;
+                }
+                _ => {}
+            }
+            return false;
+        }
+        Popup::Help => {
+            if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
+                app.popup = Popup::None;
+            }
+            return false;
+        }
+        Popup::None => {}
+    }
+
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        match key.code {
+            KeyCode::Char('t') | KeyCode::Char('T') => {
+                let on = {
+                    let mut g = app.agent.lock().await;
+                    g.build_mode = !g.build_mode;
+                    g.build_mode
+                };
+                app.push_system(if on { "[BUILD mode]" } else { "[PLAN mode]" });
+            }
+            KeyCode::Char('j') | KeyCode::Char('J') => app.input.push('\n'),
+            KeyCode::Char('c') | KeyCode::Char('C') => {
+                if app.turn_active {
+                    let stop = app.agent.lock().await.stop.clone();
+                    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                    app.push_system("[cancelling turn…]");
+                } else if app.last_ctrl_c.map(|t| t.elapsed() < Duration::from_secs(2)).unwrap_or(false) {
+                    return true;
+                } else {
+                    app.last_ctrl_c = Some(std::time::Instant::now());
+                    app.push_system("Ctrl+C again to quit");
+                }
+            }
+            KeyCode::Char('d') | KeyCode::Char('D') => return true,
+            _ => {}
+        }
+        return false;
+    }
+
+    match key.code {
+        KeyCode::Enter => {
+            let text = app.input.trim().to_string();
+            app.input_history.push(app.input.clone());
+            app.history_idx = None;
+            app.input.clear();
+            if text.is_empty() {
+                return false;
+            }
+            if text.starts_with('/') {
+                app.handle_command(&text).await;
+            } else {
+                app.start_turn(&text).await;
+            }
+            app.scroll = u16::MAX;
+        }
+        KeyCode::Char(c) => app.input.push(c),
+        KeyCode::Backspace => {
+            app.input.pop();
+        }
+        KeyCode::Up => {
+            if !app.input_history.is_empty() {
+                let idx = app.history_idx.map(|i| i.saturating_sub(1)).unwrap_or(app.input_history.len().saturating_sub(1));
+                app.history_idx = Some(idx);
+                app.input = app.input_history[idx].clone();
+            }
+        }
+        KeyCode::Down => {
+            if let Some(idx) = app.history_idx {
+                if idx + 1 < app.input_history.len() {
+                    app.history_idx = Some(idx + 1);
+                    app.input = app.input_history[idx + 1].clone();
+                } else {
+                    app.history_idx = None;
+                    app.input.clear();
+                }
+            }
+        }
+        KeyCode::Left => {
+            app.input.pop();
+        }
+        KeyCode::Right => {}
+        KeyCode::PageUp => app.scroll = app.scroll.saturating_sub(20),
+        KeyCode::PageDown => app.scroll = app.scroll.saturating_add(20),
+        KeyCode::Esc => app.popup = Popup::None,
+        _ => {}
+    }
+    false
+}
