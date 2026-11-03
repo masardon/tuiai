@@ -117,13 +117,12 @@ async fn async_main(cli: Cli) {
                 }
                 OllamaCmd::Pull { model } => {
                     let quiet = !std::io::IsTerminal::is_terminal(&std::io::stdout());
-                    match mgr
-                        .pull(&model, |msg| {
-                            if !quiet {
-                                println!("\r{msg}\x1b[K");
-                            }
-                        })
-                        .await
+                    let show = move |msg: String| {
+                        if !quiet {
+                            println!("\r{msg}\x1b[K");
+                        }
+                    };
+                    match mgr.pull(&model, show).await {
                     {
                         Ok(status) => println!("done: {status}"),
                         Err(e) => {
