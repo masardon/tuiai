@@ -145,7 +145,7 @@ async fn split_tool_args_accumulate() {
 
     let round1 = sse(&[
         tool_call_delta(0, "call_1", "read_file", r#"{"path":"a.tx"#),
-        tool_args_delta(0, r#""}"#),
+        tool_args_delta(0, r#"t"}"#),
         finish("tool_calls"),
         "data: [DONE]".to_string(),
     ]);
