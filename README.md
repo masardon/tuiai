@@ -95,7 +95,7 @@ Add `--tools true` to allow edits, `-y` to auto-approve, `-j` for JSON-lines, `-
 | `Ctrl+D` | Quit |
 | `Esc` | Close a popup |
 
-In popups: `↑`/`↓` move, `Enter` select, `Esc` close. In the confirmation modal: `y` / `a` / `n` as described above.
+In popups: `↑`/`↓` move, `Enter` select, `Esc` close. In the confirmation modal: `y` / `a` / `n` as described above. While the TUI runs, the terminal tab is titled **TuiAi** (the previous tab name is restored on exit), so it stands out in multi-tab terminals.
 
 ### Sidebar
 

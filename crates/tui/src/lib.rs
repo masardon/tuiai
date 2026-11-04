@@ -20,10 +20,20 @@ pub async fn run(cfg: Config) -> std::io::Result<()> {
     res
 }
 
+const SAVE_TITLE: &[u8] = b"\x1b[22t";
+const RESTORE_TITLE: &[u8] = b"\x1b[23t";
+
 fn setup() -> std::io::Result<Terminal<CrosstermBackend<std::io::Stdout>>> {
     crossterm::terminal::enable_raw_mode()?;
+    {
+        use std::io::Write;
+        let mut out = std::io::stdout();
+        out.write_all(SAVE_TITLE)?;
+        out.flush()?;
+    }
     crossterm::execute!(
         std::io::stdout(),
+        crossterm::terminal::SetTitle("TuiAi"),
         crossterm::terminal::EnterAlternateScreen,
         crossterm::event::EnableMouseCapture
     )?;
@@ -37,6 +47,12 @@ fn restore(mut terminal: Terminal<CrosstermBackend<std::io::Stdout>>) -> std::io
         crossterm::event::DisableMouseCapture,
         crossterm::terminal::LeaveAlternateScreen
     )?;
+    {
+        use std::io::Write;
+        let mut out = std::io::stdout();
+        out.write_all(RESTORE_TITLE)?;
+        out.flush()?;
+    }
     crossterm::terminal::disable_raw_mode()?;
     terminal.show_cursor()
 }
