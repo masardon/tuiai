@@ -719,8 +719,11 @@ impl App {
                     if g.cfg.backends.len() <= 1 {
                         Err("cannot rename the only backend".to_string())
                     } else {
+                        let was_active = g.cfg.backend == *old;
                         g.cfg.backends.remove(old);
-                        g.cfg.backend = name.clone();
+                        if was_active {
+                            g.cfg.backend = name.clone();
+                        }
                         g.upsert_backend(&name, profile)
                             .map(|()| g.provider.model())
                     }
