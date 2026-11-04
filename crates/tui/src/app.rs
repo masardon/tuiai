@@ -416,6 +416,8 @@ impl App {
     }
 
     pub fn finish_assistant(&mut self) {
+        self.transcript
+            .push(Line::styled("└─", Style::default().fg(Color::DarkGray)));
         self.transcript.push(Line::styled("", Style::default()));
     }
 

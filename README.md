@@ -405,7 +405,7 @@ Uninstall with `./uninstall.sh`; add `--purge` to also delete config, history, b
 ## Development
 
 ```bash
-cargo test --workspace     # 84 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, markdown, TUI helpers
+cargo test --workspace     # 88 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, markdown, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
