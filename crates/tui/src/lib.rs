@@ -9,7 +9,7 @@ use futures::StreamExt;
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
-use app::{App, Popup};
+use app::{App, Popup, HELP_ITEMS};
 use tuiai_core::config::Config;
 use tuiai_core::protocol::{AgentEvent, Level};
 
@@ -229,9 +229,128 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             }
             return false;
         }
-        Popup::Help => {
-            if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
-                app.popup = Popup::None;
+        Popup::Help { selected } => {
+            let max = HELP_ITEMS.len().saturating_sub(1);
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('q') => app.popup = Popup::None,
+                KeyCode::Up => *selected = selected.saturating_sub(1),
+                KeyCode::Down => *selected = (*selected + 1).min(max),
+                KeyCode::Enter => {
+                    let item = &HELP_ITEMS[(*selected).min(max)];
+                    let command = item.command;
+                    let prefill = item.prefill;
+                    app.popup = Popup::None;
+                    if prefill {
+                        app.input = format!("{command} ");
+                    } else {
+                        app.handle_command(command).await;
+                    }
+                }
+                _ => {}
+            }
+            return false;
+        }
+        Popup::Backends {
+            names,
+            selected,
+            delete_armed,
+            ..
+        } => {
+            let len = names.len();
+            match key.code {
+                KeyCode::Esc => app.popup = Popup::None,
+                KeyCode::Up => {
+                    *selected = selected.saturating_sub(1);
+                    *delete_armed = false;
+                }
+                KeyCode::Down => {
+                    *selected = (*selected + 1).min(len.saturating_sub(1));
+                    *delete_armed = false;
+                }
+                KeyCode::Char('a') | KeyCode::Char('A') => {
+                    app.open_backend_form(None).await;
+                }
+                KeyCode::Char('e') | KeyCode::Char('E') => {
+                    if let Some(name) = names.get(*selected).cloned() {
+                        app.open_backend_form(Some(name)).await;
+                    }
+                }
+                KeyCode::Char('d') | KeyCode::Char('D') => {
+                    if *delete_armed {
+                        if let Some(name) = names.get(*selected).cloned() {
+                            app.delete_backend(&name).await;
+                        }
+                    } else {
+                        *delete_armed = true;
+                    }
+                }
+                KeyCode::Enter => {
+                    if let Some(name) = names.get(*selected).cloned() {
+                        let outcome = {
+                            let mut g = app.agent.lock().await;
+                            match g.switch_backend(&name) {
+                                Ok(()) => {
+                                    app.window = g.provider.window(&g.cfg);
+                                    let _ = g.cfg.save();
+                                    Ok(format!(
+                                        "[backend → {} · model {}]",
+                                        g.cfg.backend,
+                                        g.provider.model()
+                                    ))
+                                }
+                                Err(e) => Err(e),
+                            }
+                        };
+                        match outcome {
+                            Ok(msg) => {
+                                app.push_system(&msg);
+                                app.popup = Popup::None;
+                            }
+                            Err(e) => app.push_notice(Level::Error, &e),
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return false;
+        }
+        Popup::BackendForm {
+            form,
+            editing,
+            focus,
+        } => {
+            match key.code {
+                KeyCode::Esc => app.popup = Popup::None,
+                KeyCode::Tab | KeyCode::Down => *focus = (*focus + 1) % 5,
+                KeyCode::BackTab | KeyCode::Up => *focus = (*focus + 4) % 5,
+                KeyCode::Left if *focus == 1 => form.cycle_preset(-1),
+                KeyCode::Right if *focus == 1 => form.cycle_preset(1),
+                KeyCode::Enter => {
+                    let form = form.clone();
+                    let editing = editing.clone();
+                    app.submit_backend_form(form, editing).await;
+                }
+                KeyCode::Backspace if *focus != 1 => match *focus {
+                    0 => {
+                        form.name.pop();
+                    }
+                    2 => {
+                        form.base_url.pop();
+                    }
+                    3 => {
+                        form.model.pop();
+                    }
+                    _ => {
+                        form.api_key.pop();
+                    }
+                },
+                KeyCode::Char(c) if *focus != 1 => match *focus {
+                    0 => form.name.push(c),
+                    2 => form.base_url.push(c),
+                    3 => form.model.push(c),
+                    _ => form.api_key.push(c),
+                },
+                _ => {}
             }
             return false;
         }

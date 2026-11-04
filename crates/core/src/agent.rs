@@ -670,6 +670,30 @@ impl Agent {
         self.provider = Provider::from_config(&self.cfg);
         Ok(())
     }
+
+    pub fn upsert_backend(
+        &mut self,
+        name: &str,
+        profile: crate::config::BackendProfile,
+    ) -> Result<(), String> {
+        let was_active = self.cfg.backend == name;
+        self.cfg.upsert_backend(name, profile);
+        if was_active {
+            self.switch_backend(name)?;
+        }
+        self.cfg
+            .save()
+            .map_err(|e| format!("could not save config: {e}"))
+    }
+
+    pub fn remove_backend(&mut self, name: &str) -> Result<(), String> {
+        self.cfg.remove_backend(name)?;
+        let active = self.cfg.backend.clone();
+        self.switch_backend(&active)?;
+        self.cfg
+            .save()
+            .map_err(|e| format!("could not save config: {e}"))
+    }
 }
 
 fn preview_of(c: &ToolCallReq) -> String {

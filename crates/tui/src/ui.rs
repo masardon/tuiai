@@ -20,7 +20,25 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_status(f, app, chunks[2]);
 
     match &app.popup {
-        Popup::Help => draw_help(f, f.area()),
+        Popup::Help { selected } => draw_help(f, f.area(), *selected),
+        Popup::Backends {
+            items,
+            selected,
+            delete_armed,
+            ..
+        } => {
+            let title = if *delete_armed {
+                " backends (press d again to delete, Esc to cancel) "
+            } else {
+                " backends (Enter switch · a add · e edit · d delete · Esc) "
+            };
+            draw_list(f, f.area(), title, items, *selected)
+        }
+        Popup::BackendForm {
+            form,
+            editing,
+            focus,
+        } => draw_backend_form(f, f.area(), form, editing.as_deref(), *focus),
         Popup::Models { items, selected } => draw_list(
             f,
             f.area(),
@@ -136,7 +154,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         ));
     }
     spans.push(Span::styled(
-        " │ Ctrl+T mode · /help",
+        " │ Ctrl+T mode · /help · /backend",
         Style::default().fg(Color::DarkGray),
     ));
     f.render_widget(
@@ -160,27 +178,81 @@ fn centered(area: Rect, pct_x: u16, pct_y: u16) -> Rect {
     .split(popup_layout[1])[1]
 }
 
-fn draw_help(f: &mut Frame, area: Rect) {
-    let help: Vec<String> = [
-        "/help                this help",
-        "/new [title]         fresh session",
-        "/sessions            list + load past sessions",
-        "/model [name]        pick model (no arg: live catalog)",
-        "/backend [name]      switch backend profile",
-        "/build · /plan       write mode on/off (Ctrl+T)",
-        "/graphify [path]     code graph (deps, defs, API, models)",
-        "/tokens              session token usage",
-        "/clear               clear transcript",
-        "/exit                quit",
-        "",
-        "Enter      send · Ctrl+J  newline (multi-line)",
-        "Ctrl+T     toggle Build/Plan · Ctrl+C cancel turn",
-        "PgUp/PgDn  scroll · y/a/n answer confirmations",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
-    draw_list(f, area, " help (Esc to close) ", &help, 0);
+fn draw_help(f: &mut Frame, area: Rect, selected: usize) {
+    let mut help: Vec<String> = crate::app::HELP_ITEMS
+        .iter()
+        .map(|h| format!("{:<12} {}", h.command, h.desc))
+        .collect();
+    help.push(String::new());
+    help.push("Enter      send · Ctrl+J newline · PgUp/PgDn scroll".into());
+    help.push("Ctrl+T     toggle Build/Plan · Ctrl+C cancel turn".into());
+    help.push("y/a/n      answer confirmation · ↑↓ move, Enter run".into());
+    draw_list(
+        f,
+        area,
+        " help (Enter run · Esc to close) ",
+        &help,
+        selected,
+    );
+}
+
+fn draw_backend_form(
+    f: &mut Frame,
+    area: Rect,
+    form: &crate::app::BackendForm,
+    editing: Option<&str>,
+    focus: usize,
+) {
+    let rect = centered(area, 80, 60);
+    f.render_widget(Clear, rect);
+    let labels = ["name", "preset", "base URL", "model", "API key"];
+    let values = [
+        form.name.clone(),
+        format!("◀ {} ▶", form.preset_label()),
+        form.base_url.clone(),
+        form.model.clone(),
+        if focus == 4 {
+            form.api_key.clone()
+        } else {
+            tuiai_core::util::mask_key(&form.api_key)
+        },
+    ];
+    let mut lines: Vec<Line> = Vec::new();
+    for (i, label) in labels.iter().enumerate() {
+        let focused = i == focus;
+        let style = if focused {
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::DarkGray)
+        };
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!("{} {:<9}", if focused { ">" } else { " " }, label),
+                style,
+            ),
+            Span::raw(values[i].clone()),
+        ]));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::styled(
+        "↑↓/Tab move · ←→ preset · Enter save · Esc cancel",
+        Style::default().fg(Color::DarkGray),
+    ));
+    let title = match editing {
+        Some(name) => format!(" edit backend: {name} "),
+        None => " add backend ".to_string(),
+    };
+    let para = Paragraph::new(lines)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(title)
+                .border_style(Style::default().fg(Color::Yellow)),
+        )
+        .wrap(Wrap { trim: false });
+    f.render_widget(para, rect);
 }
 
 fn draw_list(f: &mut Frame, area: Rect, title: &str, items: &[String], selected: usize) {

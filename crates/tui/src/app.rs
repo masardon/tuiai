@@ -5,7 +5,7 @@ use ratatui::text::{Line, Span};
 use tokio::sync::mpsc;
 
 use tuiai_core::agent::Agent;
-use tuiai_core::config::Config;
+use tuiai_core::config::{normalize_base_url, BackendProfile, Config, Preset, PRESETS};
 use tuiai_core::protocol::{AgentEvent, ConfirmDecision, Level};
 
 use crate::markdown;
@@ -13,7 +13,20 @@ use crate::markdown;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Popup {
     None,
-    Help,
+    Help {
+        selected: usize,
+    },
+    Backends {
+        items: Vec<String>,
+        names: Vec<String>,
+        selected: usize,
+        delete_armed: bool,
+    },
+    BackendForm {
+        form: BackendForm,
+        editing: Option<String>,
+        focus: usize,
+    },
     Models {
         items: Vec<String>,
         selected: usize,
@@ -28,6 +41,182 @@ pub enum Popup {
         lines: Vec<String>,
         selected: usize,
     },
+}
+
+pub struct HelpItem {
+    pub command: &'static str,
+    pub desc: &'static str,
+    pub prefill: bool,
+}
+
+pub const HELP_ITEMS: &[HelpItem] = &[
+    HelpItem {
+        command: "/help",
+        desc: "this help",
+        prefill: false,
+    },
+    HelpItem {
+        command: "/new",
+        desc: "fresh session (optional title)",
+        prefill: true,
+    },
+    HelpItem {
+        command: "/sessions",
+        desc: "list + load past sessions",
+        prefill: false,
+    },
+    HelpItem {
+        command: "/model",
+        desc: "pick model (arg: set directly)",
+        prefill: false,
+    },
+    HelpItem {
+        command: "/backend",
+        desc: "manage backends (add/edit/remove)",
+        prefill: false,
+    },
+    HelpItem {
+        command: "/build",
+        desc: "write mode on (Ctrl+T)",
+        prefill: false,
+    },
+    HelpItem {
+        command: "/plan",
+        desc: "read-only mode",
+        prefill: false,
+    },
+    HelpItem {
+        command: "/graphify",
+        desc: "code graph (optional path)",
+        prefill: true,
+    },
+    HelpItem {
+        command: "/mermaid",
+        desc: "export diagrams from last reply",
+        prefill: false,
+    },
+    HelpItem {
+        command: "/tokens",
+        desc: "session token usage",
+        prefill: false,
+    },
+    HelpItem {
+        command: "/clear",
+        desc: "clear transcript",
+        prefill: false,
+    },
+    HelpItem {
+        command: "/exit",
+        desc: "quit",
+        prefill: false,
+    },
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackendForm {
+    pub name: String,
+    pub preset_idx: usize,
+    pub base_url: String,
+    pub model: String,
+    pub api_key: String,
+}
+
+impl BackendForm {
+    pub fn new() -> BackendForm {
+        BackendForm {
+            name: String::new(),
+            preset_idx: 0,
+            base_url: String::new(),
+            model: String::new(),
+            api_key: String::new(),
+        }
+    }
+
+    pub fn for_existing(name: &str, profile: &BackendProfile) -> BackendForm {
+        let preset_idx = PRESETS
+            .iter()
+            .position(|p| {
+                p.model == profile.model
+                    || normalize_base_url(p.kind, p.base_url)
+                        == normalize_base_url(profile.kind(), &profile.base_url)
+            })
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        BackendForm {
+            name: name.to_string(),
+            preset_idx,
+            base_url: profile.base_url.clone(),
+            model: profile.model.clone(),
+            api_key: profile.api_key.clone(),
+        }
+    }
+
+    pub fn current_preset(&self) -> Option<&'static Preset> {
+        if self.preset_idx == 0 {
+            None
+        } else {
+            PRESETS.get(self.preset_idx - 1)
+        }
+    }
+
+    pub fn preset_label(&self) -> String {
+        match self.current_preset() {
+            Some(p) => p.id.to_string(),
+            None => "custom".to_string(),
+        }
+    }
+
+    pub fn cycle_preset(&mut self, delta: i32) {
+        let len = PRESETS.len() as i32 + 1;
+        self.preset_idx = (self.preset_idx as i32 + delta).rem_euclid(len) as usize;
+        if let Some(p) = self.current_preset() {
+            self.base_url = p.base_url.to_string();
+            self.model = p.model.to_string();
+        }
+    }
+
+    pub fn build(&self) -> Result<(String, BackendProfile), String> {
+        let name = self.name.trim();
+        if name.is_empty() {
+            return Err("name is required".into());
+        }
+        let base = self.base_url.trim();
+        if base.is_empty() {
+            return Err("base URL is required".into());
+        }
+        let model = self.model.trim();
+        if model.is_empty() {
+            return Err("model is required".into());
+        }
+        let kind = match self.current_preset() {
+            Some(p) => p.kind,
+            None => BackendProfile {
+                base_url: base.to_string(),
+                model: String::new(),
+                api_key: String::new(),
+                kind: None,
+                reasoning_effort: None,
+                max_tokens: None,
+            }
+            .kind(),
+        };
+        let base_url = normalize_base_url(kind, base);
+        let local = base_url.starts_with("http://localhost")
+            || base_url.starts_with("http://127.0.0.1")
+            || base_url.starts_with("http://[::1]");
+        if !base_url.starts_with("https://") && !local {
+            return Err("base URL must use https (http is allowed for localhost)".into());
+        }
+        let profile = BackendProfile {
+            base_url,
+            model: model.to_string(),
+            api_key: self.api_key.trim().to_string(),
+            kind: Some(kind.as_str().to_string()),
+            reasoning_effort: None,
+            max_tokens: None,
+        };
+        Ok((name.to_string(), profile))
+    }
 }
 
 pub struct App {
@@ -246,7 +435,7 @@ impl App {
         let cmd = parts[0];
         let rest = parts.get(1).copied().unwrap_or("");
         match cmd {
-            "/help" => self.popup = Popup::Help,
+            "/help" => self.popup = Popup::Help { selected: 0 },
             "/new" => {
                 let title = rest.trim_start_matches('#').trim().to_string();
                 self.agent.lock().await.new_session(None, &title);
@@ -326,14 +515,7 @@ impl App {
             }
             "/backend" => {
                 if rest.is_empty() {
-                    let g = self.agent.lock().await;
-                    let names: Vec<String> = g.cfg.backends.keys().cloned().collect();
-                    let active = g.cfg.backend.clone();
-                    drop(g);
-                    self.push_system(&format!(
-                        "[backends: {} — active: {active}]",
-                        names.join(", ")
-                    ));
+                    self.open_backends().await;
                 } else {
                     let outcome = {
                         let mut g = self.agent.lock().await;
@@ -392,6 +574,117 @@ impl App {
         }
     }
 
+    pub async fn open_backends(&mut self) {
+        let (items, names, active) = {
+            let g = self.agent.lock().await;
+            let mut items = Vec::new();
+            let mut names = Vec::new();
+            for (name, prof) in &g.cfg.backends {
+                let mark = if *name == g.cfg.backend { "*" } else { " " };
+                items.push(format!(
+                    "{mark} {:<14} {:<9} {:<26} {}",
+                    name,
+                    prof.kind().as_str(),
+                    prof.model,
+                    prof.base_url
+                ));
+                names.push(name.clone());
+            }
+            (items, names, g.cfg.backend.clone())
+        };
+        let selected = names.iter().position(|n| *n == active).unwrap_or(0);
+        self.popup = Popup::Backends {
+            items,
+            names,
+            selected,
+            delete_armed: false,
+        };
+    }
+
+    pub async fn open_backend_form(&mut self, editing: Option<String>) {
+        let form = {
+            let g = self.agent.lock().await;
+            match &editing {
+                Some(name) => match g.cfg.backends.get(name) {
+                    Some(prof) => BackendForm::for_existing(name, prof),
+                    None => {
+                        drop(g);
+                        self.push_notice(Level::Error, &format!("unknown backend '{name}'"));
+                        return;
+                    }
+                },
+                None => BackendForm::new(),
+            }
+        };
+        let focus = if editing.is_some() { 2 } else { 0 };
+        self.popup = Popup::BackendForm {
+            form,
+            editing,
+            focus,
+        };
+    }
+
+    pub async fn submit_backend_form(&mut self, form: BackendForm, editing: Option<String>) {
+        let (name, profile) = match form.build() {
+            Ok(v) => v,
+            Err(e) => {
+                self.push_notice(Level::Error, &e);
+                return;
+            }
+        };
+        let result = {
+            let mut g = self.agent.lock().await;
+            if editing.is_none() && g.cfg.backends.contains_key(&name) {
+                Err(format!("backend '{name}' already exists"))
+            } else if let Some(old) = &editing {
+                if old != &name {
+                    if g.cfg.backends.len() <= 1 {
+                        Err("cannot rename the only backend".to_string())
+                    } else {
+                        g.cfg.backends.remove(old);
+                        g.cfg.backend = name.clone();
+                        g.upsert_backend(&name, profile)
+                            .map(|()| g.provider.model())
+                    }
+                } else {
+                    g.upsert_backend(&name, profile)
+                        .map(|()| g.provider.model())
+                }
+            } else {
+                g.cfg.backend = name.clone();
+                g.upsert_backend(&name, profile)
+                    .map(|()| g.provider.model())
+            }
+        };
+        match result {
+            Ok(model) => {
+                let g = self.agent.lock().await;
+                self.window = g.provider.window(&g.cfg);
+                drop(g);
+                self.popup = Popup::None;
+                self.push_system(&format!("[backend → {name} · {model} — saved]"));
+            }
+            Err(e) => self.push_notice(Level::Error, &e),
+        }
+    }
+
+    pub async fn delete_backend(&mut self, name: &str) {
+        let result = {
+            let mut g = self.agent.lock().await;
+            g.remove_backend(name).map(|()| {
+                let window = g.provider.window(&g.cfg);
+                (window, g.cfg.backend.clone())
+            })
+        };
+        match result {
+            Ok((window, active)) => {
+                self.window = window;
+                self.push_system(&format!("[removed '{name}' — active: {active}]"));
+            }
+            Err(e) => self.push_notice(Level::Error, &e),
+        }
+    }
+
     pub async fn confirm(&mut self, approved: bool, always: bool) {
         if let Popup::Confirm { id, .. } = &self.popup {
             let id = *id;
@@ -429,5 +722,60 @@ impl App {
         }
         out.push("[y] approve · [a] approve all this turn · [n] decline (default)".to_string());
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn help_items_are_commands() {
+        assert!(HELP_ITEMS.iter().all(|h| h.command.starts_with('/')));
+        assert!(HELP_ITEMS.iter().any(|h| h.command == "/new" && h.prefill));
+        assert!(HELP_ITEMS
+            .iter()
+            .any(|h| h.command == "/backend" && !h.prefill));
+    }
+
+    #[test]
+    fn preset_cycle_prefills_fields() {
+        let mut form = BackendForm::new();
+        assert_eq!(form.preset_label(), "custom");
+        form.cycle_preset(1);
+        assert_eq!(form.preset_label(), "openai");
+        assert_eq!(form.base_url, "https://api.openai.com/v1");
+        assert_eq!(form.model, "gpt-4o");
+        form.cycle_preset(-1);
+        assert_eq!(form.preset_label(), "custom");
+    }
+
+    #[test]
+    fn form_build_normalizes_and_validates() {
+        let mut form = BackendForm::new();
+        form.name = "groq".into();
+        form.base_url = "https://api.groq.com/openai/".into();
+        form.model = "llama-3.3-70b-versatile".into();
+        let (name, profile) = form.build().unwrap();
+        assert_eq!(name, "groq");
+        assert_eq!(profile.base_url, "https://api.groq.com/openai/v1");
+        assert!(matches!(
+            profile.kind(),
+            tuiai_core::config::ProfileKind::OpenAi
+        ));
+
+        form.base_url = "http://example.com".into();
+        assert!(form.build().is_err());
+
+        form.base_url = "http://localhost:8080".into();
+        assert!(form.build().is_ok());
+    }
+
+    #[test]
+    fn existing_form_detects_preset() {
+        let p = BackendProfile::from_preset(tuiai_core::config::preset("gemini").unwrap());
+        let form = BackendForm::for_existing("gem", &p);
+        assert_eq!(form.preset_label(), "gemini");
+        assert_eq!(form.name, "gem");
     }
 }
