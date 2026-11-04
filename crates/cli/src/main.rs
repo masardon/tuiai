@@ -1,3 +1,4 @@
+mod backend_cmd;
 mod import_cmd;
 mod run_cmd;
 mod skills_cmd;
@@ -69,6 +70,10 @@ enum Command {
     Config {
         #[command(subcommand)]
         cmd: ConfigCmd,
+    },
+    Backend {
+        #[command(subcommand)]
+        cmd: Option<backend_cmd::BackendCmd>,
     },
 }
 
@@ -274,6 +279,9 @@ async fn async_main(cli: Cli) {
             },
         },
         Some(Command::Config { cmd }) => config_cmd(cmd).await,
+        Some(Command::Backend { cmd }) => {
+            backend_cmd::run(cmd.unwrap_or(backend_cmd::BackendCmd::List {})).await
+        }
     }
 }
 

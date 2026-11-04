@@ -75,3 +75,126 @@ fn mcp_write_tool_rejected_in_plan_mode() {
     let resp = find_json(&out, 1);
     assert_eq!(resp["result"]["isError"], true);
 }
+
+fn run_cli(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_tuiai"))
+        .args(args)
+        .env("TUIAI_CONFIG_DIR", dir)
+        .output()
+        .expect("run tuiai")
+}
+
+fn fresh_dir(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("tuiai-cli-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn load_cfg(dir: &std::path::Path) -> serde_json::Value {
+    let text = std::fs::read_to_string(dir.join("config.json")).expect("config.json");
+    serde_json::from_str(&text).expect("valid config json")
+}
+
+#[test]
+fn backend_preset_add_list_use_remove() {
+    let dir = fresh_dir("backend");
+    let out = run_cli(
+        &dir,
+        &[
+            "backend",
+            "add",
+            "gem",
+            "--preset",
+            "gemini",
+            "--api-key",
+            "sk-secret-123456",
+            "--set-default",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "add failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let cfg = load_cfg(&dir);
+    assert_eq!(cfg["backend"], "gem");
+    assert_eq!(cfg["backends"]["gem"]["kind"], "gemini");
+    assert_eq!(
+        cfg["backends"]["gem"]["base_url"],
+        "https://generativelanguage.googleapis.com"
+    );
+    assert_eq!(cfg["backends"]["gem"]["model"], "gemini-2.5-flash");
+
+    let out = run_cli(&dir, &["backend", "list"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("gem"));
+    assert!(text.contains('*'));
+    assert!(
+        !text.contains("sk-secret-123456"),
+        "key must be masked: {text}"
+    );
+
+    assert!(run_cli(&dir, &["backend", "use", "ollama"])
+        .status
+        .success());
+    assert_eq!(load_cfg(&dir)["backend"], "ollama");
+
+    let out = run_cli(&dir, &["backend", "remove", "gem"]);
+    assert!(out.status.success());
+    assert!(load_cfg(&dir)["backends"].get("gem").is_none());
+}
+
+#[test]
+fn backend_add_normalizes_openai_base_url() {
+    let dir = fresh_dir("backend-url");
+    let out = run_cli(
+        &dir,
+        &[
+            "backend",
+            "add",
+            "groq",
+            "--kind",
+            "openai",
+            "--base-url",
+            "https://api.groq.com/openai/",
+            "--model",
+            "llama-3.3-70b-versatile",
+            "--api-key",
+            "gsk-test",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "add failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let cfg = load_cfg(&dir);
+    assert_eq!(
+        cfg["backends"]["groq"]["base_url"],
+        "https://api.groq.com/openai/v1"
+    );
+    assert_eq!(cfg["backends"]["groq"]["kind"], "openai");
+}
+
+#[test]
+fn backend_add_rejects_insecure_url() {
+    let dir = fresh_dir("backend-http");
+    let out = run_cli(
+        &dir,
+        &[
+            "backend",
+            "add",
+            "bad",
+            "--kind",
+            "openai",
+            "--base-url",
+            "http://example.com/v1",
+            "--model",
+            "m",
+        ],
+    );
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("https"));
+    assert!(!dir.join("config.json").exists());
+}
