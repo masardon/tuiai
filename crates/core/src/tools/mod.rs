@@ -29,6 +29,7 @@ pub struct ToolCtx {
     pub build_mode: bool,
     pub max_file_chars: usize,
     pub max_tool_result: usize,
+    pub todos: std::sync::Arc<std::sync::Mutex<Vec<crate::protocol::TodoItem>>>,
 }
 
 impl ToolCtx {
@@ -43,6 +44,7 @@ impl ToolCtx {
             build_mode,
             max_file_chars,
             max_tool_result,
+            todos: std::sync::Arc::new(std::sync::Mutex::new(vec![])),
         }
     }
 }
@@ -80,6 +82,7 @@ pub const SAFE_TOOLS: &[&str] = &[
     "web_search",
     "graphify",
     "project_info",
+    "todo_write",
 ];
 
 pub const GIT_READ_ACTIONS: &[&str] = &["status", "diff", "log", "show"];
@@ -163,6 +166,11 @@ pub fn schemas(build_mode: bool) -> Vec<crate::backend::ToolDef> {
         description: "Git actions: status/diff/log/show are read-only; stage/commit require Build mode + approval.".into(),
         parameters: json!({"type":"object","properties":{"action":{"type":"string","enum":["status","diff","log","show","stage","commit"]},"path":{"type":"string","description":"for show/diff: file; for stage: one of files"},"message":{"type":"string"},"files":{"type":"array","items":{"type":"string"}}},"required":["action"]}),
     };
+    let todo_write = crate::backend::ToolDef {
+        name: "todo_write".into(),
+        description: "Maintain the session checklist for any multi-step task (3+ steps). Sends the FULL list each call — it replaces the previous one. statuses: pending | in_progress | completed. Write the plan first, keep exactly one item in_progress while working, mark items completed as you finish them.".into(),
+        parameters: json!({"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed"]}},"required":["content","status"]}}},"required":["todos"]}),
+    };
     let mut all = vec![
         read_file,
         list_files,
@@ -173,6 +181,7 @@ pub fn schemas(build_mode: bool) -> Vec<crate::backend::ToolDef> {
         graphify,
         project_info,
         git,
+        todo_write,
     ];
     if build_mode {
         all.push(crate::backend::ToolDef {
@@ -214,6 +223,7 @@ pub async fn dispatch(ctx: &ToolCtx, name: &str, args: &Value) -> Result<ToolOut
                 .map(ToolOutput::text)
         }
         "project_info" => project_info(ctx, args),
+        "todo_write" => todo_write(ctx, args),
         "git" => git_tool(ctx, args).await,
         "clone_repo" => clone_repo(ctx, args).await,
         _ => Err(ToolError::s(format!("Error: unknown tool '{name}'."))),
@@ -222,6 +232,52 @@ pub async fn dispatch(ctx: &ToolCtx, name: &str, args: &Value) -> Result<ToolOut
 
 fn arg_str<'a>(args: &'a Value, key: &str) -> &'a str {
     args.get(key).and_then(|v| v.as_str()).unwrap_or("")
+}
+
+fn todo_write(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
+    let arr = args
+        .get("todos")
+        .and_then(|t| t.as_array())
+        .ok_or_else(|| ToolError::s("Error: 'todos' must be an array."))?;
+    let mut items = Vec::with_capacity(arr.len());
+    for (i, t) in arr.iter().enumerate() {
+        let content = t
+            .get("content")
+            .and_then(|c| c.as_str())
+            .map(str::trim)
+            .unwrap_or("");
+        if content.is_empty() {
+            return Err(ToolError::s(format!(
+                "Error: todos[{i}].content must be a non-empty string."
+            )));
+        }
+        let status = match t.get("status").and_then(|s| s.as_str()) {
+            None | Some("pending") => crate::protocol::TodoStatus::Pending,
+            Some("in_progress") => crate::protocol::TodoStatus::InProgress,
+            Some("completed") => crate::protocol::TodoStatus::Completed,
+            Some(other) => {
+                return Err(ToolError::s(format!(
+                    "Error: todos[{i}].status '{other}' must be pending | in_progress | completed."
+                )))
+            }
+        };
+        items.push(crate::protocol::TodoItem {
+            content: content.to_string(),
+            status,
+        });
+    }
+    if items.len() > 50 {
+        return Err(ToolError::s("Error: too many todos (max 50)."));
+    }
+    let done = items
+        .iter()
+        .filter(|t| t.status == crate::protocol::TodoStatus::Completed)
+        .count();
+    let n = items.len();
+    *ctx.todos.lock().unwrap() = items;
+    Ok(ToolOutput::text(format!(
+        "OK — checklist saved ({n} items, {done} completed). Keep exactly one in_progress item while working."
+    )))
 }
 
 fn arg_str_def<'a>(args: &'a Value, key: &str, default: &'a str) -> &'a str {

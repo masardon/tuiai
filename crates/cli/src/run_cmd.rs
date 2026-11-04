@@ -176,6 +176,7 @@ pub async fn run(args: RunArgs) -> i32 {
                     eprintln!("✏ changed: {}", files.join(", "));
                 }
             }
+            AgentEvent::Todos { .. } => {}
             AgentEvent::TurnEnd { ok, reply } => {
                 if !args.json && !reply.trim().is_empty() {
                     println!();

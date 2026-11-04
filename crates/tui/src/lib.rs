@@ -143,6 +143,9 @@ async fn handle_agent_event(app: &mut App, event: AgentEvent) {
         AgentEvent::Changed { files } => {
             app.push_changed(&files);
         }
+        AgentEvent::Todos { items } => {
+            app.todos = items;
+        }
         AgentEvent::TurnEnd { .. } => {
             let reply = app.assistant_buf.trim();
             if !reply.is_empty() {

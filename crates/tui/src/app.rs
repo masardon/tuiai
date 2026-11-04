@@ -244,6 +244,7 @@ pub struct App {
     pub model_label: String,
     pub build_mode: bool,
     pub totals: (u64, u64),
+    pub todos: Vec<tuiai_core::protocol::TodoItem>,
 }
 
 const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -279,6 +280,7 @@ impl App {
             model_label,
             build_mode,
             totals: (0, 0),
+            todos: vec![],
         };
         app.push_system("TuiAi — /help for commands · Ctrl+T toggles Build/Plan · Ctrl+C cancels a turn (twice to quit)");
         app

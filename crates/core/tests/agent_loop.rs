@@ -198,3 +198,85 @@ async fn split_tool_args_accumulate() {
     assert_eq!(ok_results, 1, "split JSON args should assemble and execute");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test]
+#[allow(clippy::field_reassign_with_default, clippy::await_holding_lock)]
+async fn todo_write_emits_todos_event() {
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("tuiai-agent3-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+    let todo_args = serde_json::json!({"todos":[
+        {"content":"map the codebase","status":"completed"},
+        {"content":"write the sidebar","status":"in_progress"},
+        {"content":"update docs","status":"pending"}
+    ]})
+    .to_string();
+    let round1 = sse(&[
+        tool_call_delta(0, "call_1", "todo_write", &todo_args),
+        finish("tool_calls"),
+        "data: [DONE]".to_string(),
+    ]);
+    let round2 = sse(&[
+        delta("checklist saved"),
+        finish("stop"),
+        "data: [DONE]".to_string(),
+    ]);
+    let base = mock_server(vec![round1, round2]).await;
+
+    let mut cfg = tuiai_core::config::Config::default();
+    cfg.backend = "mock".into();
+    cfg.backends.insert(
+        "mock".into(),
+        tuiai_core::config::BackendProfile {
+            base_url: base,
+            model: "test-model".into(),
+            api_key: "sk-x".into(),
+            kind: Some("openai".into()),
+            reasoning_effort: None,
+            max_tokens: None,
+        },
+    );
+    cfg.retries = 1;
+    cfg.tools_enabled = false;
+    let mut agent = Agent::new(cfg);
+    agent.workspace = None;
+    std::env::set_current_dir(&dir).unwrap();
+
+    let todos = agent.todos.clone();
+    let (ev_tx, mut ev_rx) = mpsc::channel(128);
+    let (_confirm_tx, confirm_rx) = mpsc::channel(4);
+    tokio::spawn(async move { agent.run_turn("plan it", ev_tx, Some(confirm_rx)).await });
+
+    let mut todos_events = 0;
+    let mut ok_results = 0;
+    while let Some(ev) = ev_rx.recv().await {
+        match ev {
+            AgentEvent::Todos { items } => {
+                todos_events += 1;
+                assert_eq!(items.len(), 3);
+                assert_eq!(items[0].status, tuiai_core::protocol::TodoStatus::Completed);
+                assert_eq!(
+                    items[1].status,
+                    tuiai_core::protocol::TodoStatus::InProgress
+                );
+                assert_eq!(items[2].status, tuiai_core::protocol::TodoStatus::Pending);
+                assert_eq!(items[1].content, "write the sidebar");
+            }
+            AgentEvent::ToolResult { ok: true, .. } => {
+                ok_results += 1;
+            }
+            AgentEvent::ToolResult { .. } => {}
+            _ => {}
+        }
+    }
+    assert_eq!(
+        ok_results, 1,
+        "todo_write is safe and should run in plan mode"
+    );
+    assert_eq!(todos_events, 1);
+    assert_eq!(todos.lock().unwrap().len(), 3);
+    std::fs::remove_dir_all(&dir).ok();
+}

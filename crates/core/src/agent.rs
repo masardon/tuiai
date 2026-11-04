@@ -29,6 +29,7 @@ pub struct Agent {
     pub confirm_seq: u64,
     pub last_round_failed: bool,
     pub totals: (u64, u64),
+    pub todos: Arc<std::sync::Mutex<Vec<crate::protocol::TodoItem>>>,
 }
 
 struct AccCall {
@@ -63,6 +64,7 @@ impl Agent {
             confirm_seq: 0,
             last_round_failed: false,
             totals: (0, 0),
+            todos: Arc::new(std::sync::Mutex::new(vec![])),
         }
     }
 
@@ -112,6 +114,7 @@ impl Agent {
         self.conv_id = Some(id);
         self.messages.clear();
         self.auto_approve_turn = false;
+        self.todos.lock().unwrap().clear();
     }
 
     pub fn load_conv(&mut self, id: &str) {
@@ -219,12 +222,16 @@ impl Agent {
         self.messages.push(ChatMessage::user(attached));
         self.store.append_msg(&conv_id, "user", prompt, None);
 
-        let ctx = Arc::new(ToolCtx::new(
-            std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-            self.build_mode,
-            self.cfg.max_file_chars,
-            self.cfg.max_tool_result,
-        ));
+        let ctx = {
+            let mut tctx = ToolCtx::new(
+                std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+                self.build_mode,
+                self.cfg.max_file_chars,
+                self.cfg.max_tool_result,
+            );
+            tctx.todos = self.todos.clone();
+            Arc::new(tctx)
+        };
         let tool_defs = tools::schemas(self.build_mode);
         let window = self.provider.window(&self.cfg);
         let compact_budget = (window as f64 * self.cfg.compact_at) as u64;
@@ -611,6 +618,10 @@ impl Agent {
                 result: crate::util::truncate(&bounded, 400),
             });
             self.messages.push(ChatMessage::tool(c.id.clone(), bounded));
+        }
+        if calls.iter().any(|c| c.name == "todo_write") {
+            let items = self.todos.lock().unwrap().clone();
+            let _ = ev.try_send(AgentEvent::Todos { items });
         }
         self.last_round_failed = all_failed;
         if any_failed {

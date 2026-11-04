@@ -16,6 +16,20 @@ pub struct ConfirmCall {
     pub summary: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TodoStatus {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodoItem {
+    pub content: String,
+    pub status: TodoStatus,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentEvent {
@@ -52,6 +66,9 @@ pub enum AgentEvent {
     },
     Changed {
         files: Vec<String>,
+    },
+    Todos {
+        items: Vec<TodoItem>,
     },
     TurnEnd {
         ok: bool,
