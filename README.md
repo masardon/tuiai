@@ -2,20 +2,9 @@
 
 A single-binary AI pair-programmer for your terminal — Rust, ratatui TUI, zero runtime dependencies. Talks to **Ollama** (natively), any **OpenAI-compatible** endpoint, or **Anthropic**. Works on Linux, macOS, and **Termux (Android)**.
 
-```
-┌ TuiAi · ollama:qwen2.5 ────────── plan ┐
-│ ┌ you                                  │
-│ graphify this repo and outline the API │
-│ ┌ assistant                            │
-│ ⚙ graphify(.) …                        │
-│   ✓ graphify Code graph (deps, defs…)  │
-│ ## API surface                         │
-│ ```mermaid                             │
-│ graph TD …                             │
-├ input ─────────────────────────────────┤
-│ > _                                    │
-└────────────────────────────────────────┘
-```
+<p align="center">
+  <img src="docs/assets/tui-preview.svg" alt="TuiAi TUI preview: plan mode with streaming chat, a completed graphify tool step, and a Mermaid-style architecture graph" width="900">
+</p>
 
 ## Install
 
