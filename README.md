@@ -10,20 +10,234 @@ A single-binary AI pair-programmer for your terminal — Rust, ratatui TUI, zero
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/masardon/tuiai/main/install.sh | bash
-tuiai skills seed      # install the 40 bundled skills
 ```
 
-Or from source: `cargo install --git https://github.com/masardon/tuiai` · Termux: `pkg install rust` first, or use the `aarch64-linux-android` release binary.
+Or from source:
+
+```bash
+cargo install --git https://github.com/masardon/tuiai
+```
+
+On Termux: `pkg install rust` first (or use the `aarch64-linux-android` release binary).
+
+Then install the bundled skills:
+
+```bash
+tuiai skills seed
+```
+
+## Quick start — step by step
+
+### 1. Verify the binary
+
+```bash
+tuiai --version
+```
+
+### 2. Start a backend
+
+The default backend is a local Ollama server (install it from [ollama.com](https://ollama.com); if it is already running, skip the start):
+
+```bash
+tuiai ollama start          # launches `ollama serve` in the background
+tuiai ollama status         # shows running state, model count, endpoint
+tuiai ollama pull qwen2.5:3b
+
+# point the default profile at the model you just pulled
+tuiai config set backends.ollama.model qwen2.5:3b
+```
+
+Using a cloud provider instead? See [Backends](#backends).
+
+### 3. Launch the TUI in your project
+
+```bash
+cd ~/my-project
+tuiai
+```
+
+The first screen is ready for a prompt. Type your request and press **Enter**.
+
+### 4. Ask, review, approve
+
+- Start in **PLAN** mode (read-only). Ask: *“graphify this repo and outline the API.”*
+- TuiAi streams the answer and shows each tool step (`⚙ graphify … ✓`).
+- To let it write files, press **Ctrl+T** (or type `/build`).
+- Before any write/command batch it shows a **confirmation modal** with the full arguments:
+  - `y` — approve this batch
+  - `a` — approve everything for the rest of this turn
+  - `n` / `Enter` / `Esc` — reject (default)
+
+### 5. Same prompt without the TUI
+
+```bash
+tuiai run "graphify this repo and outline the API"
+```
+
+Add `--tools true` to allow edits, `-y` to auto-approve, `-j` for JSON-lines, `-S name` to resume a session, `-s skill` to activate a skill.
+
+---
+
+## Operating the TUI
+
+### Keys
+
+| Key | Action |
+|---|---|
+| `Enter` | Send the prompt |
+| `Ctrl+J` | Insert a newline (multi-line prompt) |
+| `↑` / `↓` | Cycle prompt history |
+| `PgUp` / `PgDn` | Scroll the transcript |
+| `Ctrl+T` | Toggle **BUILD** / **PLAN** mode |
+| `Ctrl+C` | Cancel the running turn; press twice (within 2 s) to quit |
+| `Ctrl+D` | Quit |
+| `Esc` | Close a popup |
+
+In popups: `↑`/`↓` move, `Enter` select, `Esc` close. In the confirmation modal: `y` / `a` / `n` as described above.
+
+### Slash commands
+
+| Command | Action |
+|---|---|
+| `/help` | Show the in-app key/command reference |
+| `/new [title]` | Start a new session |
+| `/build`, `/tools` | Switch to BUILD mode (writes allowed) |
+| `/plan` | Switch to PLAN mode (read-only) |
+| `/sessions` | Browse and resume workspace sessions |
+| `/model` | Pick a model from the provider catalog |
+| `/model <name>` | Set the model directly |
+| `/backend` | List backends; `/backend <name>` switches and saves |
+| `/graphify [path] [mode]` | Run the code graph (`deps`, `calls`, `api`, `models`, `all`) |
+| `/mermaid` | Export Mermaid diagrams from the last reply to `tuiai-diagrams.html` |
+| `/tokens` | Show session token usage and the model window |
+| `/clear` | Clear the transcript |
+| `/exit`, `/quit` | Quit |
+
+### A typical BUILD session
+
+```
+> add a --verbose flag to src/cli.py and update the tests
+[Ctrl+T → BUILD mode]
+⚙ read_file(src/cli.py) ✓
+⚙ edit_file(src/cli.py)          ← confirmation modal shows the exact diff
+[y]                              ← approve
+⚙ run_command(pytest -q) ✓        ← approved again
+done — 2 files changed
+```
+
+## The four ways to run TuiAi
+
+| Surface | Command | Use it for |
+|---|---|---|
+| TUI | `tuiai` | Interactive pair-programming |
+| One-shot CLI | `tuiai run "…"` | Scripts, CI, quick questions, JSON piping |
+| HTTP daemon | `tuiai serve` | Local apps/web UI that need streaming + confirmations |
+| MCP server | `tuiai mcp` | Let other AI agents call TuiAi's tools |
+
+### 1. Interactive TUI
+
+```bash
+cd ~/my-project
+tuiai
+```
+
+Sessions are anchored to the current workspace (the git root when present); reopening TuiAi in the same folder resumes the last conversation.
+
+### 2. One-shot CLI
+
+```bash
+# plain answer, streamed to the terminal
+tuiai run "summarize the architecture in this repo"
+
+# allow tool use and auto-approve
+tuiai run "fix the failing tests" --tools true --yes
+
+# JSON-lines events (one AgentEvent per line) for scripts
+tuiai run -j "list the public API" --tools false
+
+# activate skills and name the session
+tuiai run -S docs "write docs/03-SAD.md" -s reverse-engineer --tools true
+
+# pipe context in
+cat error.log | tuiai run "what caused this crash?"
+```
+
+Notes:
+- When stdin is not a TTY (or `-j` is used), tool batches are auto-approved. Use `--tools false` for a read-only run.
+- Exit code is `1` if the turn fails or the process is stopped.
+- `Ctrl+C` cancels the running turn cleanly.
+
+### 3. HTTP daemon (backend for other apps)
+
+Start it:
+
+```bash
+tuiai serve --port 8787
+```
+
+On first start a bearer token is generated, printed, and saved. Read it again any time:
+
+```bash
+tuiai config get token
+```
+
+Verify and call it:
+
+```bash
+TOKEN=$(tuiai config get token | tr -d '"')
+
+curl -s localhost:8787/health
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8787/models
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8787/sessions
+
+# stream one turn (SSE)
+curl -N -X POST \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"prompt":"run the tests","build":true}' \
+  localhost:8787/chat
+
+# approve a pending tool batch (id comes from the SSE events)
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"approved":true}' \
+  localhost:8787/confirm/1
+```
+
+Routes: `GET /health` · `GET /models` · `GET /sessions` · `POST /chat` (SSE) · `POST /confirm/{id}`. It binds `127.0.0.1` only. Pass `--token <value>` to override the stored token for a run.
+
+### 4. MCP server (stdio)
+
+Register TuiAi as an MCP server in your AI client:
+
+```json
+{
+  "mcpServers": {
+    "tuiai": { "command": "tuiai", "args": ["mcp"] }
+  }
+}
+```
+
+Tools are **read-only by default** (plan-safe). To expose write tools:
+
+```bash
+TUIAI_MCP_BUILD=1 tuiai mcp
+```
+
+Implements `initialize`, `tools/list`, `tools/call`, and `ping` over JSON-RPC on stdio.
 
 ## Backends
 
 Default is local Ollama (`http://localhost:11434`):
 
 ```bash
-tuiai ollama start && tuiai ollama pull qwen2.5:3b
+tuiai ollama start
+tuiai ollama status
+tuiai ollama pull qwen2.5:3b
+tuiai config set backends.ollama.model qwen2.5:3b
 ```
 
-Add cloud providers (OpenAI-compatible or Anthropic) via config:
+Add any OpenAI-compatible provider:
 
 ```bash
 tuiai config set backends.groq.base_url https://api.groq.com/openai/v1
@@ -35,7 +249,14 @@ tuiai config set backend groq
 
 Anthropic is auto-detected from `api.anthropic.com` (or set `kind anthropic`). The native Ollama path sends `think:false` for reasoning models (qwen3 etc.) and `keep_alive: 2h` — the two settings that make local models usable on a phone.
 
-Migrating from termux-ai: `tuiai import` (config + skills + full history DB).
+Switch backends at runtime in the TUI with `/backend <name>`, or per-run with `tuiai run -m <model>`.
+
+Migrating from termux-ai:
+
+```bash
+tuiai import                       # default: ~/.config/termux-ai
+tuiai import --from /path/to/dir   # config + skills + full history DB
+```
 
 ## Modes & safety
 
@@ -49,12 +270,29 @@ Migrating from termux-ai: `tuiai import` (config + skills + full history DB).
 
 `read_file` (paged) · `write_file` (append) · `edit_file` (exact-match) · `list_files` · `search_files` (regex) · `run_command` · `fetch_url` · `web_search` (DDG + Wikipedia) · `git` (status/diff/log/show/stage/commit) · `clone_repo` (https-only) · **`graphify`** (code graph: Mermaid dependency graph + definitions + API endpoints + data models) · `project_info`
 
-## Skills — reverse-engineering & docs pipeline
-
-40 bundled skills (`tuiai skills seed`), same markdown format as termux-ai / Agent Skills. The RE workflow:
+Run the code graph directly:
 
 ```bash
-tuiai run "analyze this repo and write docs/03-SAD.md" --skill reverse-engineer --tools on
+tuiai graphify .            # everything
+tuiai graphify src deps     # just the dependency graph
+```
+
+Modes: `deps`, `calls`, `api`, `models`, `all`.
+
+## Skills — reverse-engineering & docs pipeline
+
+40 bundled skills (`tuiai skills seed`), same markdown format as termux-ai / Agent Skills:
+
+```bash
+tuiai skills list          # show installed skills
+tuiai skills show reverse-engineer
+tuiai skills seed --force  # reinstall/overwrite the bundled set
+```
+
+The RE workflow:
+
+```bash
+tuiai run "analyze this repo and write docs/03-SAD.md" --skill reverse-engineer --tools true
 ```
 
 The skill drives `graphify` → `read/search` → writes BRD · PRD · **SAD** (architecture + ADRs) · **TSD** (API reference, ERD) · EPICS · MANUAL — every diagram as **Mermaid**, every claim file:line-cited.
@@ -62,47 +300,40 @@ The skill drives `graphify` → `read/search` → writes BRD · PRD · **SAD** (
 View generated diagrams offline:
 
 ```bash
-tuiai mermaid docs/03-SAD.md     # → 03-SAD.html, self-contained (mermaid.js cached locally)
+tuiai mermaid docs/03-SAD.md                 # → docs/03-SAD.html
+tuiai mermaid docs/03-SAD.md --out sad.html  # custom output
 ```
 
-In the TUI: `/mermaid` exports the diagrams from the last reply.
+Open the HTML in any browser — it is self-contained (mermaid.js is cached locally). In the TUI, `/mermaid` exports the diagrams from the last reply.
 
-## TuiAi as a backend for other apps
+## Sessions & history
 
-The agent core emits typed `AgentEvent`s; three surfaces consume the same stream:
-
-**CLI JSON-lines** (drop-in for scripts / the KabarBaik web app):
-
-```bash
-tuiai run -j "summarize ./src" --tools on
-# {"type":"turn_start"} {"type":"text_delta","text":"…"} … {"type":"turn_end","ok":true,…}
-```
-
-**Local HTTP daemon** (SSE streaming + interactive confirmation):
-
-```bash
-tuiai serve --port 8787
-curl -N -X POST -H "Authorization: Bearer $TOKEN" -d '{"prompt":"run the tests","build":true}' localhost:8787/chat
-curl -X POST -H "Authorization: Bearer $TOKEN" -d '{"approved":true}' localhost:8787/confirm/1
-```
-
-Routes: `GET /health` `GET /models` `GET /sessions` `POST /chat` (SSE) `POST /confirm/{id}`. Token auto-generated to `~/.config/tuiai/config.json` on first run.
-
-**MCP server** (Model Context Protocol over stdio — other AI apps call TuiAi's tools natively):
-
-```json
-{ "mcpServers": { "tuiai": { "command": "tuiai", "args": ["mcp"] } } }
-```
-
-Plan-safe (read-only) by default; `TUIAI_MCP_BUILD=1` exposes write tools.
-
-## Sessions
-
-Workspace-scoped (anchored to the git root): auto-resume picks up the last session of the *current* workspace; `tuiai run -S webproject` resumes/creates a named session; SQLite + FTS5 history; `/sessions` `/model` `/backend` `/graphify` `/tokens` in the TUI. `tuiai backup` snapshots via `VACUUM INTO` (keeps last 5).
+- Workspace-scoped (anchored to the git root): auto-resume picks up the last session of the *current* workspace.
+- `tuiai run -S webproject` resumes or creates a named session.
+- `/sessions` in the TUI browses and loads past conversations; `/new` starts a fresh one.
+- History is stored in SQLite with FTS5 search at `~/.config/tuiai/tuiai.db` (mode `0600`).
 
 ## Configuration
 
-`~/.config/tuiai/config.json` (`tuiai config list|get|set`). Key settings: `backend`, `backends.*`, `tools_enabled`, `max_iterations` (50), `compact_at` (0.8 — auto-compaction threshold of the model's window), `ollama_no_think` (true), `ollama_keep_alive` ("2h"), `stream_idle_timeout` (240s), `retries` (3).
+Everything lives under `~/.config/tuiai/` (`config.json`, `tuiai.db`, `skills/`). Inspect and change it with:
+
+```bash
+tuiai config list
+tuiai config get backend
+tuiai config set max_iterations 80
+tuiai config set compact_at 0.85
+```
+
+Key settings: `backend`, `backends.*`, `tools_enabled`, `max_iterations` (50), `compact_at` (0.8 — auto-compaction threshold of the model's window), `ollama_no_think` (true), `ollama_keep_alive` ("2h"), `stream_idle_timeout` (240s), `retries` (3), `token` (HTTP daemon auth).
+
+Environment overrides:
+
+| Variable | Effect |
+|---|---|
+| `TUIAI_MCP_BUILD=1` | Expose write tools in the MCP server |
+| `TUIAI_FETCH_ALLOW_PRIVATE=1` | Allow `fetch_url` to reach private/local addresses |
+| `GITHUB_TOKEN` / `GH_TOKEN` | Token for `api.github.com` requests |
+| `TUIAI_CONFIG_DIR` | Use an alternate config directory |
 
 ## Self-update
 
@@ -113,7 +344,7 @@ tuiai update   # GitHub Releases, SHA-256 verified against sha256sums.txt, atomi
 ## Development
 
 ```bash
-cargo test --workspace     # 60 tests: providers (mock SSE), agent loop, security matrix, MCP, markdown
+cargo test --workspace     # 59 tests: providers (mock SSE), agent loop, security matrix, MCP, markdown
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
