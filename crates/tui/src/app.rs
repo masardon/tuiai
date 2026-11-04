@@ -102,6 +102,11 @@ pub const HELP_ITEMS: &[HelpItem] = &[
         prefill: false,
     },
     HelpItem {
+        command: "/sidebar",
+        desc: "toggle todo/info panel (F2)",
+        prefill: false,
+    },
+    HelpItem {
         command: "/clear",
         desc: "clear transcript",
         prefill: false,
@@ -245,7 +250,22 @@ pub struct App {
     pub build_mode: bool,
     pub totals: (u64, u64),
     pub todos: Vec<tuiai_core::protocol::TodoItem>,
+    pub sidebar: bool,
+    pub compact_at: f64,
+    pub msg_count: usize,
+    pub activity: Vec<ActivityItem>,
+    pub turn_started: Option<std::time::Instant>,
 }
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityItem {
+    pub id: u64,
+    pub name: String,
+    pub preview: String,
+    pub ok: Option<bool>,
+}
+
+pub const MAX_ACTIVITY: usize = 6;
 
 const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
@@ -256,6 +276,9 @@ impl App {
         let backend_label = agent.cfg.backend.clone();
         let model_label = agent.provider.model();
         let build_mode = agent.build_mode;
+        let sidebar = agent.cfg.sidebar;
+        let compact_at = agent.cfg.compact_at;
+        let msg_count = agent.messages.len();
         let mut app = App {
             agent: Arc::new(tokio::sync::Mutex::new(agent)),
             transcript: vec![],
@@ -281,6 +304,11 @@ impl App {
             build_mode,
             totals: (0, 0),
             todos: vec![],
+            sidebar,
+            compact_at,
+            msg_count,
+            activity: vec![],
+            turn_started: None,
         };
         app.push_system("TuiAi — /help for commands · Ctrl+T toggles Build/Plan · Ctrl+C cancels a turn (twice to quit)");
         app
@@ -292,6 +320,28 @@ impl App {
             self.model_label = g.provider.model();
             self.build_mode = g.build_mode;
             self.totals = g.totals;
+            self.msg_count = g.messages.len();
+            self.compact_at = g.cfg.compact_at;
+        }
+    }
+
+    pub fn tool_started(&mut self, id: u64, name: &str, preview: &str) {
+        self.activity.push(ActivityItem {
+            id,
+            name: name.to_string(),
+            preview: preview.to_string(),
+            ok: None,
+        });
+        if self.activity.len() > MAX_ACTIVITY {
+            self.activity.remove(0);
+        }
+    }
+
+    pub fn tool_finished(&mut self, id: u64, name: &str, ok: bool) {
+        for a in &mut self.activity {
+            if a.id == id && a.name == name {
+                a.ok = Some(ok);
+            }
         }
     }
 
@@ -483,6 +533,15 @@ impl App {
                     "[session tokens: ↑{i} ↓{o} · window {}k]",
                     self.window / 1000
                 ));
+            }
+            "/sidebar" => {
+                self.sidebar = !self.sidebar;
+                self.agent.lock().await.cfg.sidebar = self.sidebar;
+                self.push_system(if self.sidebar {
+                    "[sidebar on]"
+                } else {
+                    "[sidebar off]"
+                });
             }
             "/sessions" => {
                 let found = {

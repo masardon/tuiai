@@ -417,6 +417,8 @@ pub struct Config {
     pub token: String,
     #[serde(default = "d_true")]
     pub verify_tls: bool,
+    #[serde(default = "d_true")]
+    pub sidebar: bool,
 }
 
 fn d_backend() -> String {

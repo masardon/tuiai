@@ -101,6 +101,8 @@ async fn handle_agent_event(app: &mut App, event: AgentEvent) {
         AgentEvent::TurnStart => {
             app.assistant_buf.clear();
             app.start_assistant();
+            app.activity.clear();
+            app.turn_started = Some(std::time::Instant::now());
             app.follow_bottom();
         }
         AgentEvent::TextDelta { text } => {
@@ -111,15 +113,20 @@ async fn handle_agent_event(app: &mut App, event: AgentEvent) {
         AgentEvent::ThinkingDelta { .. } => {
             app.streaming_note = Some("thinking…".into());
         }
-        AgentEvent::ToolStart { name, preview, .. } => {
+        AgentEvent::ToolStart { id, name, preview } => {
             app.push_tool(&name, &preview);
+            app.tool_started(id, &name, &preview);
             app.streaming_note = Some(format!("{name}…"));
             app.follow_bottom();
         }
         AgentEvent::ToolResult {
-            ok, name, result, ..
+            id,
+            ok,
+            name,
+            result,
         } => {
             app.push_tool_result(ok, &name, &result);
+            app.tool_finished(id, &name, ok);
             app.streaming_note = None;
         }
         AgentEvent::Notice { level, message } => {
@@ -156,6 +163,7 @@ async fn handle_agent_event(app: &mut App, event: AgentEvent) {
             app.ev_rx = None;
             app.confirm_tx = None;
             app.streaming_note = None;
+            app.turn_started = None;
             app.follow_bottom();
         }
         AgentEvent::Fatal { message } => {
@@ -462,6 +470,10 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             app.input.pop();
         }
         KeyCode::Right => {}
+        KeyCode::F(2) => {
+            app.sidebar = !app.sidebar;
+            app.agent.lock().await.cfg.sidebar = app.sidebar;
+        }
         KeyCode::PageUp => app.page_up(20),
         KeyCode::PageDown => app.page_down(20),
         KeyCode::Esc => app.popup = Popup::None,

@@ -5,6 +5,7 @@ use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragra
 use ratatui::Frame;
 
 use crate::app::{App, Popup};
+use tuiai_core::protocol::TodoStatus;
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let input_h = (app.input.lines().count() as u16 + 2).clamp(3, 10);
@@ -15,7 +16,19 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     ])
     .split(f.area());
 
-    draw_transcript(f, app, chunks[0]);
+    let show_sidebar = app.sidebar && f.area().width >= 90;
+    let (main, side) = if show_sidebar {
+        let cols = Layout::horizontal([Constraint::Percentage(80), Constraint::Percentage(20)])
+            .split(chunks[0]);
+        (cols[0], Some(cols[1]))
+    } else {
+        (chunks[0], None)
+    };
+
+    draw_transcript(f, app, main);
+    if let Some(area) = side {
+        draw_sidebar(f, app, area);
+    }
     draw_input(f, app, chunks[1]);
     draw_status(f, app, chunks[2]);
 
@@ -70,6 +83,169 @@ pub fn skip_for(total: usize, from_bottom: u16, height: u16) -> u16 {
     let max_skip = total.saturating_sub(height as usize);
     let skip = max_skip.saturating_sub(from_bottom as usize);
     skip.min(u16::MAX as usize) as u16
+}
+
+pub fn fmt_num(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+pub fn context_frac(used: u64, window: u64) -> f64 {
+    if window == 0 {
+        0.0
+    } else {
+        (used as f64 / window as f64).clamp(0.0, 1.0)
+    }
+}
+
+pub fn bar_str(frac: f64, width: usize) -> String {
+    let width = width.max(1);
+    let filled = ((frac.clamp(0.0, 1.0) * width as f64).round() as usize).min(width);
+    format!("{}{}", "█".repeat(filled), "░".repeat(width - filled))
+}
+
+pub fn fmt_elapsed(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    format!("{:02}:{:02}", s / 60, s % 60)
+}
+
+fn fmt_chars(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+fn section(name: &str) -> Line<'static> {
+    Line::styled(
+        format!("─ {name} "),
+        Style::default()
+            .fg(Color::DarkGray)
+            .add_modifier(Modifier::BOLD),
+    )
+}
+
+fn dim(text: impl Into<String>) -> Line<'static> {
+    Line::styled(text.into(), Style::default().fg(Color::DarkGray))
+}
+
+fn draw_sidebar(f: &mut Frame, app: &App, area: Rect) {
+    let inner_w = area.width.saturating_sub(2) as usize;
+    let mut lines: Vec<Line> = vec![];
+
+    lines.push(section("context"));
+    match app.last_usage {
+        Some((i, o)) => {
+            let used = i + o;
+            let frac = context_frac(used, app.window);
+            let pct = (frac * 100.0).round() as u16;
+            let color = if frac >= 0.9 {
+                Color::Red
+            } else if frac >= app.compact_at {
+                Color::Yellow
+            } else {
+                Color::Green
+            };
+            lines.push(Line::from(vec![
+                Span::styled(fmt_num(used), Style::default().fg(color)),
+                Span::styled(format!(" tok · {pct}%"), Style::default().fg(color)),
+            ]));
+            lines.push(Line::styled(
+                bar_str(frac, inner_w.saturating_sub(2)),
+                Style::default().fg(color),
+            ));
+        }
+        None => lines.push(dim(" —")),
+    }
+    let (ti, to) = app.totals;
+    lines.push(dim(format!(" session ↑{} ↓{}", fmt_num(ti), fmt_num(to))));
+
+    lines.push(section("todos"));
+    if app.todos.is_empty() {
+        lines.push(dim(" none yet"));
+    } else {
+        for t in &app.todos {
+            let (icon, style) = match t.status {
+                TodoStatus::Pending => ("☐ ", Style::default().fg(Color::DarkGray)),
+                TodoStatus::InProgress => (
+                    "◐ ",
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                TodoStatus::Completed => (
+                    "☑ ",
+                    Style::default()
+                        .fg(Color::Green)
+                        .add_modifier(Modifier::CROSSED_OUT),
+                ),
+            };
+            lines.push(Line::from(vec![
+                Span::styled(icon, style),
+                Span::styled(
+                    fmt_chars(&t.content, inner_w.saturating_sub(3)),
+                    if t.status == TodoStatus::Completed {
+                        Style::default().fg(Color::DarkGray)
+                    } else {
+                        Style::default()
+                    },
+                ),
+            ]));
+        }
+    }
+
+    lines.push(section("activity"));
+    if app.activity.is_empty() {
+        lines.push(dim(" idle"));
+    } else {
+        for a in &app.activity {
+            let (mark, color) = match a.ok {
+                None => (app.spinner_char().to_string(), Color::Cyan),
+                Some(true) => ("✓".to_string(), Color::Green),
+                Some(false) => ("✗".to_string(), Color::Red),
+            };
+            let text = if a.preview.is_empty() {
+                a.name.clone()
+            } else {
+                format!("{} {}", a.name, a.preview)
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!("{mark} "), Style::default().fg(color)),
+                Span::styled(
+                    fmt_chars(&text, inner_w.saturating_sub(3)),
+                    Style::default().fg(Color::DarkGray),
+                ),
+            ]));
+        }
+    }
+
+    lines.push(section("info"));
+    lines.push(dim(format!(" {}:{}", app.backend_label, app.model_label)));
+    lines.push(dim(format!(
+        " {} · {} msgs",
+        if app.build_mode { "BUILD" } else { "plan" },
+        app.msg_count
+    )));
+    if let Some(t) = app.turn_started {
+        lines.push(Line::styled(
+            format!(" ⏱ {} running", fmt_elapsed(t.elapsed())),
+            Style::default().fg(Color::Cyan),
+        ));
+    }
+
+    let para = Paragraph::new(lines)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(Span::styled(" info ", Style::default().fg(Color::DarkGray)))
+                .border_style(Style::default().fg(Color::DarkGray)),
+        )
+        .wrap(Wrap { trim: false });
+    f.render_widget(para, area);
 }
 
 fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
@@ -321,7 +497,7 @@ fn draw_confirm(f: &mut Frame, area: Rect, lines: &[String], selected: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::skip_for;
+    use super::{bar_str, context_frac, fmt_elapsed, fmt_num, skip_for};
 
     #[test]
     fn skip_for_anchors_to_bottom() {
@@ -330,5 +506,27 @@ mod tests {
         assert_eq!(skip_for(100, 20, 10), 70);
         assert_eq!(skip_for(100, u16::MAX, 10), 0);
         assert_eq!(skip_for(0, 0, 0), 0);
+    }
+
+    #[test]
+    fn number_and_elapsed_formatting() {
+        assert_eq!(fmt_num(51357), "51,357");
+        assert_eq!(fmt_num(999), "999");
+        assert_eq!(fmt_num(1_000_000), "1,000,000");
+        assert_eq!(
+            fmt_elapsed(std::time::Duration::from_secs(3 * 60 + 7)),
+            "03:07"
+        );
+    }
+
+    #[test]
+    fn context_frac_and_bar() {
+        assert!((context_frac(25_000, 100_000) - 0.25).abs() < 1e-9);
+        assert_eq!(context_frac(200_000, 100_000), 1.0);
+        assert_eq!(context_frac(10, 0), 0.0);
+        assert_eq!(bar_str(0.5, 10), "█████░░░░░");
+        assert_eq!(bar_str(1.0, 4), "████");
+        assert_eq!(bar_str(0.0, 4), "░░░░");
+        assert_eq!(bar_str(2.0, 4).len(), 4);
     }
 }
