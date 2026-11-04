@@ -88,6 +88,7 @@ Add `--tools true` to allow edits, `-y` to auto-approve, `-j` for JSON-lines, `-
 | `Ctrl+J` | Insert a newline (multi-line prompt) |
 | `↑` / `↓` | Cycle prompt history |
 | `PgUp` / `PgDn` | Scroll the transcript |
+| `F2` | Toggle the todo/info sidebar (80/20 split) |
 | `Ctrl+T` | Toggle **BUILD** / **PLAN** mode |
 | `Ctrl+Y` | Copy the last assistant reply to the clipboard |
 | `Ctrl+C` | Cancel the running turn; press twice (within 2 s) to quit |
@@ -95,6 +96,15 @@ Add `--tools true` to allow edits, `-y` to auto-approve, `-j` for JSON-lines, `-
 | `Esc` | Close a popup |
 
 In popups: `↑`/`↓` move, `Enter` select, `Esc` close. In the confirmation modal: `y` / `a` / `n` as described above.
+
+### Sidebar
+
+`F2` (or `/sidebar`) splits the transcript 80/20 and shows a live panel (hidden below 90 columns, setting `sidebar` in `config.json`):
+
+- **context** — tokens of the last request, `%` of the model window with a color bar (green → yellow at the auto-compact threshold → red near full), session totals
+- **todos** — a checklist the model maintains itself through the `todo_write` tool (one `◐ in_progress` item at a time, `☑` struck through when done)
+- **activity** — the last tool calls of the running turn: `⠋` while executing, then `✓`/`✗`
+- **info** — `backend:model`, mode, message count, and turn elapsed time
 
 ### Slash commands
 
@@ -116,6 +126,7 @@ In popups: `↑`/`↓` move, `Enter` select, `Esc` close. In the confirmation mo
 | `/graphify [path] [mode]` | Run the code graph (`deps`, `calls`, `api`, `models`, `all`) |
 | `/mermaid` | Export Mermaid diagrams from the last reply to `tuiai-diagrams.html` |
 | `/tokens` | Show session token usage and the model window |
+| `/sidebar` | Toggle the todo/info panel (same as `F2`) |
 | `/clear` | Clear the transcript |
 | `/exit`, `/quit` | Quit |
 
@@ -304,7 +315,7 @@ tuiai import --from /path/to/dir   # config + skills + full history DB
 
 ## Tools
 
-`read_file` (paged) · `write_file` (append) · `edit_file` (exact-match) · `list_files` · `search_files` (regex) · `run_command` · `fetch_url` · `web_search` (DDG + Wikipedia) · `git` (status/diff/log/show/stage/commit) · `clone_repo` (https-only) · **`graphify`** (code graph: Mermaid dependency graph + definitions + API endpoints + data models) · `project_info`
+`read_file` (paged) · `write_file` (append) · `edit_file` (exact-match) · `list_files` · `search_files` (regex) · `run_command` · `fetch_url` · `web_search` (DDG + Wikipedia) · `git` (status/diff/log/show/stage/commit) · `clone_repo` (https-only) · `todo_write` (session checklist, shown in the sidebar) · **`graphify`** (code graph: Mermaid dependency graph + definitions + API endpoints + data models) · `project_info`
 
 Run the code graph directly:
 
@@ -372,7 +383,7 @@ tuiai config set max_iterations 80
 tuiai config set compact_at 0.85
 ```
 
-Key settings: `backend`, `backends.*`, `tools_enabled`, `max_iterations` (50), `compact_at` (0.8 — auto-compaction threshold of the model's window), `ollama_no_think` (true), `ollama_keep_alive` ("2h"), `stream_idle_timeout` (240s), `retries` (3), `token` (HTTP daemon auth).
+Key settings: `backend`, `backends.*`, `tools_enabled`, `max_iterations` (50), `compact_at` (0.8 — auto-compaction threshold of the model's window), `ollama_no_think` (true), `ollama_keep_alive` ("2h"), `stream_idle_timeout` (240s), `retries` (3), `token` (HTTP daemon auth), `sidebar` (true — todo/info panel).
 
 Environment overrides:
 
@@ -394,7 +405,7 @@ Uninstall with `./uninstall.sh`; add `--purge` to also delete config, history, b
 ## Development
 
 ```bash
-cargo test --workspace     # 76 tests: providers (mock SSE incl. Gemini), agent loop, security matrix, MCP, CLI, markdown
+cargo test --workspace     # 84 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, markdown, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 

@@ -17,7 +17,7 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 - [x] Model catalogs (Ollama /api/tags, OpenAI /v1/models, Anthropic /v1/models)
 - [x] Ollama server manager: start/stop/status/pull (PID file + /proc cmdline verification before kill — fixes the Python PID-reuse bug)
 
-### Tools & sandbox (12)
+### Tools & sandbox (13)
 - [x] read_file (paged, sensitive-path deny with .env-component semantics — no .environment-setup.md false positives)
 - [x] write_file (append, blank-out guard, cwd sandbox incl. dangling-symlink escape resolution — locked by tests)
 - [x] edit_file (exact-once / replace_all)
@@ -29,6 +29,7 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 - [x] clone_repo (https-only, shallow, temp dir, timeout + group kill)
 - [x] graphify (Mermaid dep graph + defs + routes + models for py/js/ts/tsx/jsx/go/rs/java/kt/sql)
 - [x] project_info
+- [x] todo_write (session checklist, plan-safe; state shared with the agent, `Todos` event for TUI/JSON)
 
 ### Agent loop
 - [x] BUILD/PLAN modes, batch confirmation (full args, default No, 'a' = per-TURN auto-approve — not process lifetime)
@@ -46,6 +47,7 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 ### Surfaces
 - [x] TUI (ratatui): markdown+mermaid rendering, streaming transcript, tool steps, confirm modal (scrollable full args), model/sessions popups, status bar (BUILD/plan, backend:model, usage), input history, multi-line (Ctrl+J), mouse scroll, Ctrl+T, Ctrl+C cancel-then-exit
 - [x] TUI backend manager (list/add/edit/delete, preset picker, masked keys), actionable help (Enter runs commands), session search/delete, `/copy` + Ctrl+Y (OSC52 or native clipboard tools), `/rename`, `/export`
+- [x] TUI todo/info sidebar (80/20 split, F2 or /sidebar): context tokens + % bar vs model window, model-managed checklist via `todo_write` tool (`Todos` event), per-turn tool activity, backend/model/mode/elapsed — fixed the blank-transcript scroll bug (u16::MAX overshoot) with true bottom-anchored scrolling and corrected PgUp/PgDn/wheel direction
 - [x] CLI JSON-lines (`tuiai run -j`) with proper exit codes (Fatal/TurnEnd ok=false → 1)
 - [x] HTTP daemon (`tuiai serve`): SSE /chat + /confirm/{id} + /models + /sessions + /health, bearer-token auth (auto-generated)
 - [x] MCP stdio server (`tuiai mcp`): initialize, tools/list, tools/call, ping — plan-safe by default, TUIAI_MCP_BUILD=1 for writes
