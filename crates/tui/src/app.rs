@@ -137,9 +137,9 @@ impl BackendForm {
         let preset_idx = PRESETS
             .iter()
             .position(|p| {
-                p.model == profile.model
-                    || normalize_base_url(p.kind, p.base_url)
-                        == normalize_base_url(profile.kind(), &profile.base_url)
+                normalize_base_url(p.kind, p.base_url)
+                    == normalize_base_url(profile.kind(), &profile.base_url)
+                    || p.model == profile.model
             })
             .map(|i| i + 1)
             .unwrap_or(0);

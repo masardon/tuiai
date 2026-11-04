@@ -8,6 +8,7 @@ use tuiai_core::config::{
 #[derive(Subcommand)]
 pub enum BackendCmd {
     List {},
+    Presets {},
     Show {
         name: Option<String>,
     },
@@ -40,6 +41,7 @@ pub enum BackendCmd {
 pub async fn run(cmd: BackendCmd) {
     match cmd {
         BackendCmd::List {} => list(),
+        BackendCmd::Presets {} => presets(),
         BackendCmd::Show { name } => show(name),
         BackendCmd::Add {
             name,
@@ -81,6 +83,24 @@ fn list() {
             prof.model,
             prof.base_url,
             tuiai_core::util::mask_key(&prof.api_key)
+        );
+    }
+}
+
+fn presets() {
+    println!(
+        "{:<14} {:<9} {:<5} {:<40} {:<34} NOTE",
+        "PRESET", "KIND", "FREE", "MODEL", "BASE URL"
+    );
+    for p in PRESETS {
+        println!(
+            "{:<14} {:<9} {:<5} {:<40} {:<34} {}",
+            p.id,
+            p.kind.as_str(),
+            if p.free { "yes" } else { "no" },
+            p.model,
+            p.base_url,
+            p.note
         );
     }
 }

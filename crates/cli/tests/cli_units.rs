@@ -97,6 +97,20 @@ fn load_cfg(dir: &std::path::Path) -> serde_json::Value {
 }
 
 #[test]
+fn backend_presets_lists_free_providers() {
+    let dir = fresh_dir("backend-presets");
+    let out = run_cli(&dir, &["backend", "presets"]);
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    for id in ["nara", "zai", "groq", "openrouter", "cohere"] {
+        assert!(text.contains(id), "missing preset {id}: {text}");
+    }
+    assert!(text.contains("router.bynara.id"));
+    assert!(text.contains("laguna-s-2.1"));
+    assert!(text.contains("yes"));
+}
+
+#[test]
 fn backend_preset_add_list_use_remove() {
     let dir = fresh_dir("backend");
     let out = run_cli(

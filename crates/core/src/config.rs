@@ -113,6 +113,8 @@ pub struct Preset {
     pub kind: ProfileKind,
     pub base_url: &'static str,
     pub model: &'static str,
+    pub free: bool,
+    pub note: &'static str,
 }
 
 pub const PRESETS: &[Preset] = &[
@@ -121,54 +123,144 @@ pub const PRESETS: &[Preset] = &[
         kind: ProfileKind::OpenAi,
         base_url: "https://api.openai.com/v1",
         model: "gpt-4o",
+        free: false,
+        note: "",
     },
     Preset {
         id: "anthropic",
         kind: ProfileKind::Anthropic,
         base_url: "https://api.anthropic.com",
         model: "claude-sonnet-4-5",
+        free: false,
+        note: "",
     },
     Preset {
         id: "gemini",
         kind: ProfileKind::Gemini,
         base_url: "https://generativelanguage.googleapis.com",
         model: "gemini-2.5-flash",
+        free: true,
+        note: "free tier: Flash / Flash-Lite (native v1beta)",
     },
     Preset {
         id: "groq",
         kind: ProfileKind::OpenAi,
         base_url: "https://api.groq.com/openai/v1",
-        model: "llama-3.3-70b-versatile",
+        model: "openai/gpt-oss-120b",
+        free: true,
+        note: "free tier: open-weight models, phone verification",
     },
     Preset {
         id: "openrouter",
         kind: ProfileKind::OpenAi,
         base_url: "https://openrouter.ai/api/v1",
-        model: "anthropic/claude-sonnet-4",
+        model: "poolside/laguna-s-2.1:free",
+        free: true,
+        note: "rotating :free models, 50 req/day (1000 after $10)",
     },
     Preset {
         id: "deepseek",
         kind: ProfileKind::OpenAi,
         base_url: "https://api.deepseek.com/v1",
         model: "deepseek-chat",
+        free: false,
+        note: "",
     },
     Preset {
         id: "xai",
         kind: ProfileKind::OpenAi,
         base_url: "https://api.x.ai/v1",
         model: "grok-4",
+        free: false,
+        note: "",
     },
     Preset {
         id: "mistral",
         kind: ProfileKind::OpenAi,
         base_url: "https://api.mistral.ai/v1",
         model: "mistral-large-latest",
+        free: true,
+        note: "free mode: monthly usage, evaluation/prototyping",
     },
     Preset {
         id: "together",
         kind: ProfileKind::OpenAi,
         base_url: "https://api.together.xyz/v1",
         model: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+        free: false,
+        note: "",
+    },
+    Preset {
+        id: "nara",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://router.bynara.id/v1",
+        model: "laguna-s-2.1",
+        free: true,
+        note: "7M tokens/day, 15 rpm, no card",
+    },
+    Preset {
+        id: "zai",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://api.z.ai/api/paas/v4",
+        model: "glm-4.7-flash",
+        free: true,
+        note: "GLM Flash models are $0",
+    },
+    Preset {
+        id: "sambanova",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://api.sambanova.ai/v1",
+        model: "gpt-oss-120b",
+        free: true,
+        note: "rate-limited free tier without a payment method",
+    },
+    Preset {
+        id: "scaleway",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://api.scaleway.ai/v1",
+        model: "gpt-oss-120b",
+        free: true,
+        note: "1M free tokens, EU provider",
+    },
+    Preset {
+        id: "siliconflow",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://api.siliconflow.cn/v1",
+        model: "Qwen/Qwen2.5-7B-Instruct",
+        free: true,
+        note: "select models permanently free (China platform)",
+    },
+    Preset {
+        id: "typhoon",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://api.opentyphoon.ai/v1",
+        model: "typhoon-v2.5-30b-a3b-instruct",
+        free: true,
+        note: "free research showcase API (Thai models)",
+    },
+    Preset {
+        id: "cohere",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://api.cohere.ai/compatibility/v1",
+        model: "command-a-03-2025",
+        free: true,
+        note: "trial key: evaluation only",
+    },
+    Preset {
+        id: "poolside",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://inference.poolside.ai/v1",
+        model: "laguna-s-2.1",
+        free: true,
+        note: "free developer API key, coding models",
+    },
+    Preset {
+        id: "vercel",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://ai-gateway.vercel.sh/v1",
+        model: "deepseek/deepseek-r1",
+        free: true,
+        note: "monthly free credit across selected models",
     },
 ];
 
@@ -680,6 +772,22 @@ mod tests {
         assert_eq!(ids.len(), PRESETS.len());
         assert!(preset("gemini").is_some());
         assert!(preset("nope").is_none());
+        let nara = preset("nara").unwrap();
+        assert_eq!(nara.base_url, "https://router.bynara.id/v1");
+        assert_eq!(nara.model, "laguna-s-2.1");
+        assert!(nara.free);
+        let free = PRESETS.iter().filter(|p| p.free).count();
+        assert!(
+            free >= 10,
+            "expected a healthy free-tier catalog, got {free}"
+        );
+        let mut bases: Vec<String> = PRESETS
+            .iter()
+            .map(|p| normalize_base_url(p.kind, p.base_url))
+            .collect();
+        bases.sort();
+        bases.dedup();
+        assert_eq!(bases.len(), PRESETS.len());
     }
 
     #[test]

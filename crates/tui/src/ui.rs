@@ -239,6 +239,15 @@ fn draw_backend_form(
             Span::raw(values[i].clone()),
         ]));
     }
+    if let Some(p) = form.current_preset() {
+        if p.free {
+            lines.push(Line::from(""));
+            lines.push(Line::from(vec![
+                Span::styled(" free ", Style::default().fg(Color::Black).bg(Color::Green)),
+                Span::raw(format!(" {}", p.note)),
+            ]));
+        }
+    }
     lines.push(Line::from(""));
     lines.push(Line::styled(
         "↑↓/Tab move · ←→ preset · Enter save · Esc cancel",
