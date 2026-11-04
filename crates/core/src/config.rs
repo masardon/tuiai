@@ -39,14 +39,17 @@ impl BackendProfile {
     pub fn kind(&self) -> ProfileKind {
         if let Some(k) = &self.kind {
             return match k.as_str() {
-                "anthropic" => ProfileKind::Anthropic,
+                "anthropic" | "claude" => ProfileKind::Anthropic,
                 "ollama" => ProfileKind::Ollama,
+                "gemini" | "google" => ProfileKind::Gemini,
                 _ => ProfileKind::OpenAi,
             };
         }
         let url = self.base_url.to_lowercase();
         if url.contains("api.anthropic.com") {
             ProfileKind::Anthropic
+        } else if url.contains("generativelanguage.googleapis.com") {
+            ProfileKind::Gemini
         } else if url.contains("localhost:11434") || url.contains("127.0.0.1:11434") {
             ProfileKind::Ollama
         } else {
@@ -58,6 +61,21 @@ impl BackendProfile {
         let url = self.base_url.to_lowercase();
         url.contains("localhost") || url.contains("127.0.0.1") || url.contains("[::1]")
     }
+
+    pub fn normalized_base_url(&self) -> String {
+        normalize_base_url(self.kind(), &self.base_url)
+    }
+
+    pub fn from_preset(preset: &Preset) -> BackendProfile {
+        BackendProfile {
+            base_url: preset.base_url.into(),
+            model: preset.model.into(),
+            api_key: String::new(),
+            kind: Some(preset.kind.as_str().into()),
+            reasoning_effort: None,
+            max_tokens: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +83,139 @@ pub enum ProfileKind {
     OpenAi,
     Anthropic,
     Ollama,
+    Gemini,
+}
+
+impl ProfileKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProfileKind::OpenAi => "openai",
+            ProfileKind::Anthropic => "anthropic",
+            ProfileKind::Ollama => "ollama",
+            ProfileKind::Gemini => "gemini",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<ProfileKind> {
+        match s.trim().to_lowercase().as_str() {
+            "openai" | "openai-compatible" | "compatible" => Some(ProfileKind::OpenAi),
+            "anthropic" | "claude" => Some(ProfileKind::Anthropic),
+            "ollama" => Some(ProfileKind::Ollama),
+            "gemini" | "google" => Some(ProfileKind::Gemini),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Preset {
+    pub id: &'static str,
+    pub kind: ProfileKind,
+    pub base_url: &'static str,
+    pub model: &'static str,
+}
+
+pub const PRESETS: &[Preset] = &[
+    Preset {
+        id: "openai",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://api.openai.com/v1",
+        model: "gpt-4o",
+    },
+    Preset {
+        id: "anthropic",
+        kind: ProfileKind::Anthropic,
+        base_url: "https://api.anthropic.com",
+        model: "claude-sonnet-4-5",
+    },
+    Preset {
+        id: "gemini",
+        kind: ProfileKind::Gemini,
+        base_url: "https://generativelanguage.googleapis.com",
+        model: "gemini-2.5-flash",
+    },
+    Preset {
+        id: "groq",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://api.groq.com/openai/v1",
+        model: "llama-3.3-70b-versatile",
+    },
+    Preset {
+        id: "openrouter",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://openrouter.ai/api/v1",
+        model: "anthropic/claude-sonnet-4",
+    },
+    Preset {
+        id: "deepseek",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://api.deepseek.com/v1",
+        model: "deepseek-chat",
+    },
+    Preset {
+        id: "xai",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://api.x.ai/v1",
+        model: "grok-4",
+    },
+    Preset {
+        id: "mistral",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://api.mistral.ai/v1",
+        model: "mistral-large-latest",
+    },
+    Preset {
+        id: "together",
+        kind: ProfileKind::OpenAi,
+        base_url: "https://api.together.xyz/v1",
+        model: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+    },
+];
+
+pub fn preset(id: &str) -> Option<&'static Preset> {
+    PRESETS.iter().find(|p| p.id == id)
+}
+
+/// Normalize a backend base URL so every provider can append its own API path.
+///
+/// OpenAI-compatible servers are the wild west: some bases include `/v1`, others
+/// are roots. If a version segment is already present we keep the base as-is;
+/// otherwise we add `/v1`.
+pub fn normalize_base_url(kind: ProfileKind, raw: &str) -> String {
+    let base = raw.trim().trim_end_matches('/').to_string();
+    match kind {
+        ProfileKind::OpenAi => {
+            if has_version_segment(url_path(&base)) {
+                base
+            } else {
+                format!("{base}/v1")
+            }
+        }
+        ProfileKind::Anthropic => base
+            .strip_suffix("/v1")
+            .unwrap_or(base.as_str())
+            .to_string(),
+        ProfileKind::Gemini => base
+            .strip_suffix("/v1beta")
+            .or_else(|| base.strip_suffix("/v1"))
+            .unwrap_or(base.as_str())
+            .to_string(),
+        ProfileKind::Ollama => base,
+    }
+}
+
+fn url_path(base: &str) -> &str {
+    let after_scheme = base.split_once("://").map(|(_, r)| r).unwrap_or(base);
+    match after_scheme.find('/') {
+        Some(i) => &after_scheme[i + 1..],
+        None => "",
+    }
+}
+
+fn has_version_segment(path: &str) -> bool {
+    path.split('/').any(|seg| {
+        matches!(seg.strip_prefix('v').and_then(|r| r.chars().next()), Some(c) if c.is_ascii_digit())
+    })
 }
 
 pub const TOOL_RULES: &str = "WORKING WITH TOOLS — think, then act, one step at a time:\n\
@@ -290,6 +441,29 @@ impl Config {
         (name, prof)
     }
 
+    pub fn upsert_backend(&mut self, name: &str, profile: BackendProfile) {
+        self.backends.insert(name.to_string(), profile);
+    }
+
+    pub fn remove_backend(&mut self, name: &str) -> Result<(), String> {
+        if !self.backends.contains_key(name) {
+            return Err(format!("unknown backend '{name}'"));
+        }
+        if self.backends.len() <= 1 {
+            return Err("cannot remove the only backend".into());
+        }
+        self.backends.remove(name);
+        if self.backend == name {
+            self.backend = self
+                .backends
+                .keys()
+                .next()
+                .cloned()
+                .unwrap_or_else(|| "ollama".into());
+        }
+        Ok(())
+    }
+
     pub fn effective_system_prompt(&self) -> String {
         let persona = if !self.system_instruction.is_empty() {
             self.system_instruction.clone()
@@ -454,6 +628,72 @@ mod tests {
             max_tokens: None,
         };
         assert!(matches!(p.kind(), ProfileKind::Anthropic));
+    }
+
+    #[test]
+    fn gemini_kind_detected_by_url_and_name() {
+        let mut p = BackendProfile::from_preset(preset("gemini").unwrap());
+        assert!(matches!(p.kind(), ProfileKind::Gemini));
+        p.kind = None;
+        assert!(matches!(p.kind(), ProfileKind::Gemini));
+        p.base_url = "https://example.test".into();
+        p.kind = Some("google".into());
+        assert!(matches!(p.kind(), ProfileKind::Gemini));
+    }
+
+    #[test]
+    fn base_urls_normalize_per_kind() {
+        assert_eq!(
+            normalize_base_url(ProfileKind::OpenAi, "https://api.openai.com/v1/"),
+            "https://api.openai.com/v1"
+        );
+        assert_eq!(
+            normalize_base_url(ProfileKind::OpenAi, "https://api.groq.com/openai"),
+            "https://api.groq.com/openai/v1"
+        );
+        assert_eq!(
+            normalize_base_url(ProfileKind::OpenAi, "http://localhost:8080"),
+            "http://localhost:8080/v1"
+        );
+        assert_eq!(
+            normalize_base_url(ProfileKind::Anthropic, "https://api.anthropic.com/v1"),
+            "https://api.anthropic.com"
+        );
+        assert_eq!(
+            normalize_base_url(
+                ProfileKind::Gemini,
+                "https://generativelanguage.googleapis.com/v1beta"
+            ),
+            "https://generativelanguage.googleapis.com"
+        );
+        assert_eq!(
+            normalize_base_url(ProfileKind::Ollama, "http://localhost:11434/"),
+            "http://localhost:11434"
+        );
+    }
+
+    #[test]
+    fn presets_have_unique_ids_and_expected_kinds() {
+        let mut ids: Vec<&str> = PRESETS.iter().map(|p| p.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), PRESETS.len());
+        assert!(preset("gemini").is_some());
+        assert!(preset("nope").is_none());
+    }
+
+    #[test]
+    fn upsert_and_remove_backend() {
+        let mut cfg = Config::default();
+        let mut p = BackendProfile::from_preset(preset("groq").unwrap());
+        p.api_key = "k".into();
+        cfg.upsert_backend("groq", p);
+        cfg.backend = "groq".into();
+        assert_eq!(cfg.active_profile().0, "groq");
+        cfg.remove_backend("groq").unwrap();
+        assert_eq!(cfg.backend, "ollama");
+        assert!(cfg.remove_backend("missing").is_err());
+        assert!(cfg.remove_backend("ollama").is_err());
     }
 
     #[test]

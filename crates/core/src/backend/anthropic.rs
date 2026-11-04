@@ -25,8 +25,19 @@ pub struct Anthropic {
 
 impl Anthropic {
     fn url(&self) -> String {
-        let base = self.base_url.trim_end_matches('/');
+        let base = crate::config::normalize_base_url(
+            crate::config::ProfileKind::Anthropic,
+            &self.base_url,
+        );
         format!("{base}/v1/messages")
+    }
+
+    fn models_url(&self) -> String {
+        let base = crate::config::normalize_base_url(
+            crate::config::ProfileKind::Anthropic,
+            &self.base_url,
+        );
+        format!("{base}/v1/models")
     }
 
     fn build_body(&self, req: &ChatRequest) -> Value {
@@ -162,7 +173,7 @@ impl Anthropic {
     pub async fn list_models(&self) -> Vec<String> {
         match self
             .client
-            .get(self.url())
+            .get(self.models_url())
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", "2023-06-01")
             .timeout(Duration::from_secs(8))

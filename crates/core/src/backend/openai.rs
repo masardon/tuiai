@@ -25,7 +25,8 @@ pub struct OpenAi {
 
 impl OpenAi {
     fn url(&self, path: &str) -> String {
-        let base = self.base_url.trim_end_matches('/');
+        let base =
+            crate::config::normalize_base_url(crate::config::ProfileKind::OpenAi, &self.base_url);
         format!("{base}{path}")
     }
 
@@ -97,10 +98,7 @@ impl OpenAi {
     }
 
     fn make_request(&self, body: &Value) -> reqwest::RequestBuilder {
-        let mut rb = self
-            .client
-            .post(self.url("/v1/chat/completions"))
-            .json(body);
+        let mut rb = self.client.post(self.url("/chat/completions")).json(body);
         if !self.api_key.is_empty() {
             rb = rb.bearer_auth(&self.api_key);
         }
@@ -208,7 +206,7 @@ impl OpenAi {
     }
 
     pub async fn list_models(&self) -> Vec<String> {
-        let mut rb = self.client.get(self.url("/v1/models"));
+        let mut rb = self.client.get(self.url("/models"));
         if !self.api_key.is_empty() {
             rb = rb.bearer_auth(&self.api_key);
         }

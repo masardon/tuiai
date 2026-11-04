@@ -239,3 +239,92 @@ async fn stream_options_self_heal_on_400() {
         "self-heal retry should succeed: {events:?}"
     );
 }
+
+fn gemini_provider(base: String) -> Provider {
+    let mut cfg = test_config(base);
+    let prof = cfg.backends.get_mut("mock").unwrap();
+    prof.kind = Some("gemini".into());
+    prof.base_url = format!("{}/v1beta", prof.base_url);
+    Provider::from_config(&cfg)
+}
+
+fn json_response(body: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    )
+}
+
+#[tokio::test]
+async fn gemini_stream_text_usage_finish() {
+    let body = chunked(&[
+        r#"data: {"candidates":[{"content":{"parts":[{"text":"Hel"}]}}]}"#,
+        r#"data: {"candidates":[{"content":{"parts":[{"text":"lo"}]}}],"finishReason":"STOP","usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":2,"totalTokenCount":9}}"#,
+    ]);
+    let base = mock_server(vec![sse_response(&body)]).await;
+    let provider = gemini_provider(base);
+    let rx = provider.chat_stream(ChatRequest::default()).await.unwrap();
+    let events = collect(rx).await;
+    let texts: String = events
+        .iter()
+        .filter_map(|e| match e {
+            Ok(StreamEvent::Text(t)) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, "Hello");
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Ok(StreamEvent::Usage {
+            input: 7,
+            output: 2
+        })
+    )));
+    assert!(events.iter().any(
+        |e| matches!(e, Ok(StreamEvent::Finish(f)) if f == &tuiai_core::backend::FinishReason::Stop)
+    ));
+}
+
+#[tokio::test]
+async fn gemini_function_call_forces_tool_use() {
+    let body = chunked(&[
+        r#"data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"read_file","args":{"path":"a.py"}}}]}}]}"#,
+        r#"data: {"candidates":[{"content":{"parts":[]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":1}}"#,
+    ]);
+    let base = mock_server(vec![sse_response(&body)]).await;
+    let provider = gemini_provider(base);
+    let rx = provider.chat_stream(ChatRequest::default()).await.unwrap();
+    let events = collect(rx).await;
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Ok(StreamEvent::ToolCallStart { name, .. }) if name == "read_file")));
+    assert!(events.iter().any(
+        |e| matches!(e, Ok(StreamEvent::ToolCallDelta { json, .. }) if json.contains("a.py"))
+    ));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Ok(StreamEvent::Finish(f)) if f == &tuiai_core::backend::FinishReason::ToolUse
+    )));
+}
+
+#[tokio::test]
+async fn gemini_blocked_prompt_is_an_error() {
+    let body = chunked(&[r#"data: {"promptFeedback":{"blockReason":"SAFETY"}}"#]);
+    let base = mock_server(vec![sse_response(&body)]).await;
+    let provider = gemini_provider(base);
+    let rx = provider.chat_stream(ChatRequest::default()).await.unwrap();
+    let events = collect(rx).await;
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Err(err) if err.message.contains("blocked"))));
+}
+
+#[tokio::test]
+async fn gemini_list_models_filters_generate_content() {
+    let body = r#"{"models":[{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent","countTokens"]},{"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}]}"#;
+    let base = mock_server(vec![json_response(body)]).await;
+    let provider = gemini_provider(base);
+    let models = provider.list_models().await;
+    assert_eq!(models, vec!["gemini-2.5-flash".to_string()]);
+}

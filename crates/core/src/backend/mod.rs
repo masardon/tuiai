@@ -1,5 +1,6 @@
 pub mod anthropic;
 pub mod catalog;
+pub mod gemini;
 pub mod ollama;
 pub mod openai;
 pub mod sse;
@@ -183,6 +184,7 @@ pub enum Provider {
     OpenAi(openai::OpenAi),
     Ollama(ollama::Ollama),
     Anthropic(anthropic::Anthropic),
+    Gemini(gemini::GeminiProvider),
 }
 
 impl Provider {
@@ -235,6 +237,19 @@ impl Provider {
                 global_max_tokens: cfg.max_tokens,
                 temperature: cfg.temperature,
             }),
+            ProfileKind::Gemini => Provider::Gemini(gemini::GeminiProvider::new(
+                name.to_string(),
+                prof.base_url.clone(),
+                prof.model.clone(),
+                prof.api_key.clone(),
+                client,
+                cfg.retries,
+                cfg.retry_delay_ms,
+                cfg.stream_idle_timeout,
+                prof.max_tokens,
+                cfg.max_tokens,
+                cfg.temperature,
+            )),
         }
     }
 
@@ -243,6 +258,7 @@ impl Provider {
             Provider::OpenAi(p) => p.chat_stream(req).await,
             Provider::Ollama(p) => p.chat_stream(req).await,
             Provider::Anthropic(p) => p.chat_stream(req).await,
+            Provider::Gemini(p) => p.chat_stream(req).await,
         }
     }
 
@@ -251,6 +267,7 @@ impl Provider {
             Provider::OpenAi(p) => p.chat_once(req).await,
             Provider::Ollama(p) => p.chat_once(req).await,
             Provider::Anthropic(p) => p.chat_once(req).await,
+            Provider::Gemini(p) => p.chat_once(req).await,
         }
     }
 
@@ -259,6 +276,7 @@ impl Provider {
             Provider::OpenAi(p) => p.list_models().await,
             Provider::Ollama(p) => p.list_models().await,
             Provider::Anthropic(p) => p.list_models().await,
+            Provider::Gemini(p) => p.list_models().await,
         }
     }
 
@@ -267,6 +285,7 @@ impl Provider {
             Provider::OpenAi(p) => p.model.clone(),
             Provider::Ollama(p) => p.model.clone(),
             Provider::Anthropic(p) => p.model.clone(),
+            Provider::Gemini(p) => p.model(),
         }
     }
 
@@ -275,6 +294,7 @@ impl Provider {
             Provider::OpenAi(p) => p.profile.clone(),
             Provider::Ollama(p) => p.profile.clone(),
             Provider::Anthropic(p) => p.profile.clone(),
+            Provider::Gemini(p) => p.profile.clone(),
         }
     }
 
@@ -285,6 +305,9 @@ impl Provider {
                 p.base_url.contains("localhost") || p.base_url.contains("127.0.0.1")
             }
             Provider::Anthropic(p) => {
+                p.base_url.contains("localhost") || p.base_url.contains("127.0.0.1")
+            }
+            Provider::Gemini(p) => {
                 p.base_url.contains("localhost") || p.base_url.contains("127.0.0.1")
             }
         }
