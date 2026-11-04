@@ -527,6 +527,6 @@ mod tests {
         assert_eq!(bar_str(0.5, 10), "█████░░░░░");
         assert_eq!(bar_str(1.0, 4), "████");
         assert_eq!(bar_str(0.0, 4), "░░░░");
-        assert_eq!(bar_str(2.0, 4).len(), 4);
+        assert_eq!(bar_str(2.0, 4).chars().count(), 4);
     }
 }

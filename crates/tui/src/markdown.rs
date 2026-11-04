@@ -41,7 +41,11 @@ pub fn inline(text: &str, base: Style) -> Vec<Span<'static>> {
             '*' | '_' | '~' => {
                 let run = chars[i..].iter().take_while(|&&x| x == c).count();
                 let valid = (c == '~' && run == 2) || (c != '~' && run <= 2);
-                let open_ok = i == 0 || !is_word(chars[i - 1]);
+                let open_ok = (i == 0 || !is_word(chars[i - 1]))
+                    && chars
+                        .get(i + run)
+                        .map(|n| !n.is_whitespace())
+                        .unwrap_or(false);
                 if valid && open_ok {
                     if let Some(close) = find_close(&chars, c, run, i + run) {
                         flush!();
@@ -97,9 +101,9 @@ fn find_close(chars: &[char], c: char, run: usize, from: usize) -> Option<usize>
     while j + run <= chars.len() {
         if chars[j..j + run].iter().all(|&x| x == c) {
             let after = chars.get(j + run).copied();
-            let boundary_ok = after.map(|a| !is_word(a)).unwrap_or(true);
-            let before_ok = j == from || !is_word(chars[j - 1]);
-            if boundary_ok && before_ok {
+            let boundary_ok =
+                after.map(|a| !is_word(a)).unwrap_or(true) && !chars[j - 1].is_whitespace();
+            if boundary_ok {
                 return Some(j);
             }
             j += run;
@@ -479,9 +483,9 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         assert!(!text.contains("---"), "separator row dropped: {text}");
-        assert!(text.contains("│ name      │"));
-        assert!(text.contains("│ longercell │"));
-        assert!(text.contains("│ a          │"));
+        assert!(text.contains("│ name       │ value │"), "header: {text}");
+        assert!(text.contains("│ a          │ 1     │"), "row a: {text}");
+        assert!(text.contains("│ longercell │ 22    │"), "row b: {text}");
     }
 
     #[test]
