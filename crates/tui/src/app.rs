@@ -269,6 +269,15 @@ pub const MAX_ACTIVITY: usize = 6;
 
 const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
+pub fn append_rendered_assistant(transcript: &mut Vec<Line<'static>>, buf: &str) {
+    let split = transcript
+        .iter()
+        .rposition(|l| l.to_string().starts_with("┌ assistant"))
+        .unwrap_or(0);
+    transcript.truncate(split + 1);
+    transcript.extend(markdown::render(buf));
+}
+
 impl App {
     pub fn new(cfg: Config) -> App {
         let agent = Agent::new(cfg);
@@ -401,24 +410,8 @@ impl App {
         ));
     }
 
-    pub fn append_assistant(&mut self, text: &str) {
-        let last_user_split = self
-            .transcript
-            .iter()
-            .rposition(|l| {
-                let s = l.to_string();
-                s.starts_with("┌ assistant")
-            })
-            .unwrap_or(0);
-        let after: Vec<String> = self.transcript[last_user_split + 1..]
-            .iter()
-            .map(|l| l.to_string())
-            .collect();
-        let mut full = after.join("\n");
-        full.push_str(text);
-        let rendered = markdown::render(&full);
-        self.transcript.truncate(last_user_split + 1);
-        self.transcript.extend(rendered);
+    pub fn append_assistant(&mut self) {
+        append_rendered_assistant(&mut self.transcript, &self.assistant_buf);
         self.streaming_note = None;
     }
 
@@ -1025,5 +1018,29 @@ mod tests {
         let form = BackendForm::for_existing("gem", &p);
         assert_eq!(form.preset_label(), "gemini");
         assert_eq!(form.name, "gem");
+    }
+
+    #[test]
+    fn streamed_markdown_renders_from_full_buffer() {
+        let mut transcript: Vec<Line<'static>> = vec![Line::styled(
+            "┌ assistant",
+            Style::default().fg(Color::Cyan),
+        )];
+        append_rendered_assistant(&mut transcript, "some **bo");
+        append_rendered_assistant(&mut transcript, "some **bold** and");
+        append_rendered_assistant(
+            &mut transcript,
+            "some **bold** and:\n\n```rust\nfn main() {}\n```",
+        );
+        let text: String = transcript
+            .iter()
+            .skip(1)
+            .map(|l| l.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!text.contains("**"), "bold markers must not leak: {text}");
+        assert!(!text.contains("```"), "fences must not leak: {text}");
+        assert!(text.contains("some bold and"));
+        assert!(text.contains("fn main() {}"));
     }
 }

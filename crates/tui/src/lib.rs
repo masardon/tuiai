@@ -107,7 +107,7 @@ async fn handle_agent_event(app: &mut App, event: AgentEvent) {
         }
         AgentEvent::TextDelta { text } => {
             app.assistant_buf.push_str(&text);
-            app.append_assistant(&text);
+            app.append_assistant();
             app.follow_bottom();
         }
         AgentEvent::ThinkingDelta { .. } => {
