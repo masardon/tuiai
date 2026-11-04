@@ -243,7 +243,11 @@ impl Config {
         if let Ok(text) = fs::read_to_string(&path) {
             match serde_json::from_str::<Config>(&text) {
                 Ok(cfg) => return cfg,
-                Err(e) => eprintln!("[tuiai] warning: could not parse {} ({}); using defaults", path.display(), e),
+                Err(e) => eprintln!(
+                    "[tuiai] warning: could not parse {} ({}); using defaults",
+                    path.display(),
+                    e
+                ),
             }
         }
         Config::default()
@@ -279,9 +283,10 @@ impl Config {
 
     pub fn active_profile(&self) -> (&str, &BackendProfile) {
         let name = self.backend.as_str();
-        let prof = self.backends.get(name).unwrap_or_else(|| {
-            self.backends.values().next().expect("at least one profile")
-        });
+        let prof = self
+            .backends
+            .get(name)
+            .unwrap_or_else(|| self.backends.values().next().expect("at least one profile"));
         (name, prof)
     }
 
@@ -326,8 +331,7 @@ impl Config {
 
 pub fn import_from_termux(source: &Path) -> Result<Config, String> {
     let text = fs::read_to_string(source).map_err(|e| format!("read {}: {e}", source.display()))?;
-    let v: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("parse: {e}"))?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("parse: {e}"))?;
     let mut cfg = Config::default();
     if let Some(b) = v.get("backend").and_then(|x| x.as_str()) {
         cfg.backend = b.to_string();
@@ -340,22 +344,34 @@ pub fn import_from_termux(source: &Path) -> Result<Config, String> {
                 .and_then(|x| x.as_str())
                 .unwrap_or("http://localhost:11434")
                 .to_string();
-            let kind = prof.get("kind").and_then(|x| x.as_str()).map(String::from).or_else(|| {
-                let u = base_url.to_lowercase();
-                if u.contains("api.anthropic.com") {
-                    Some("anthropic".into())
-                } else if u.contains(":11434") {
-                    Some("ollama".into())
-                } else {
-                    Some("openai".into())
-                }
-            });
+            let kind = prof
+                .get("kind")
+                .and_then(|x| x.as_str())
+                .map(String::from)
+                .or_else(|| {
+                    let u = base_url.to_lowercase();
+                    if u.contains("api.anthropic.com") {
+                        Some("anthropic".into())
+                    } else if u.contains(":11434") {
+                        Some("ollama".into())
+                    } else {
+                        Some("openai".into())
+                    }
+                });
             cfg.backends.insert(
                 name.clone(),
                 BackendProfile {
                     base_url: base_url.trim_end_matches("/v1").to_string(),
-                    model: prof.get("model").and_then(|x| x.as_str()).unwrap_or("").into(),
-                    api_key: prof.get("api_key").and_then(|x| x.as_str()).unwrap_or("").into(),
+                    model: prof
+                        .get("model")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .into(),
+                    api_key: prof
+                        .get("api_key")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .into(),
                     kind,
                     reasoning_effort: None,
                     max_tokens: prof.get("max_tokens").and_then(|x| x.as_u64()),
@@ -446,7 +462,11 @@ mod tests {
         cfg.set_path("temperature", serde_json::json!(0.2)).unwrap();
         assert_eq!(cfg.temperature, 0.2);
         assert_eq!(cfg.get_path("temperature").unwrap(), serde_json::json!(0.2));
-        cfg.set_path("backends.groq.base_url", serde_json::json!("https://api.groq.com")).unwrap();
+        cfg.set_path(
+            "backends.groq.base_url",
+            serde_json::json!("https://api.groq.com"),
+        )
+        .unwrap();
         assert!(cfg.backends.contains_key("groq"));
     }
 
@@ -466,7 +486,9 @@ mod tests {
         std::fs::write(&f, src).unwrap();
         let cfg = import_from_termux(&f).unwrap();
         assert_eq!(cfg.backend, "openai");
-        assert!(cfg.backends["openai"].base_url.starts_with("https://api.openai.com"));
+        assert!(cfg.backends["openai"]
+            .base_url
+            .starts_with("https://api.openai.com"));
         assert!(!cfg.backends["openai"].base_url.ends_with("/v1"));
         assert_eq!(cfg.temperature, 0.3);
         let _ = std::fs::remove_dir_all(&dir);

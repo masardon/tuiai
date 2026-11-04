@@ -13,7 +13,8 @@ fn main() {
         .filter(|p| p.extension().map(|x| x == "md").unwrap_or(false))
         .collect();
     entries.sort();
-    let mut code = String::from("pub fn bundled_skills() -> Vec<(&'static str, &'static str)> {\n    vec![\n");
+    let mut code =
+        String::from("pub fn bundled_skills() -> Vec<(&'static str, &'static str)> {\n    vec![\n");
     for p in entries {
         let name = p.file_stem().unwrap().to_string_lossy().to_string();
         let content = fs::read_to_string(&p).unwrap_or_default();

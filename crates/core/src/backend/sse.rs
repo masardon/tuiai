@@ -4,7 +4,9 @@ pub struct LineBuffer {
 
 impl Default for LineBuffer {
     fn default() -> Self {
-        LineBuffer { buf: Vec::with_capacity(8192) }
+        LineBuffer {
+            buf: Vec::with_capacity(8192),
+        }
     }
 }
 
@@ -39,7 +41,10 @@ mod tests {
         let mut lb = LineBuffer::default();
         assert!(lb.push(b"hello ").is_empty());
         let lines = lb.push(b"world\ndata: {\"x\":1}\r\n");
-        assert_eq!(lines, vec!["hello world".to_string(), "data: {\"x\":1}".to_string()]);
+        assert_eq!(
+            lines,
+            vec!["hello world".to_string(), "data: {\"x\":1}".to_string()]
+        );
     }
 
     #[test]

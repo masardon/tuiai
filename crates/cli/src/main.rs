@@ -1,12 +1,16 @@
+mod import_cmd;
 mod run_cmd;
 mod skills_cmd;
-mod import_cmd;
 mod update_cmd;
 
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "tuiai", version, about = "TuiAi — AI pair-programmer for your terminal")]
+#[command(
+    name = "tuiai",
+    version,
+    about = "TuiAi — AI pair-programmer for your terminal"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -51,7 +55,10 @@ enum Command {
         out: Option<String>,
     },
     Import {
-        #[arg(long, help = "Path to termux-ai config dir (default: ~/.config/termux-ai)")]
+        #[arg(
+            long,
+            help = "Path to termux-ai config dir (default: ~/.config/termux-ai)"
+        )]
         from: Option<String>,
     },
     Update {},
@@ -68,8 +75,13 @@ enum Command {
 #[derive(Subcommand)]
 enum SkillsCmd {
     List {},
-    Seed { #[arg(long)] force: bool },
-    Show { name: String },
+    Seed {
+        #[arg(long)]
+        force: bool,
+    },
+    Show {
+        name: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -189,7 +201,8 @@ async fn async_main(cli: Cli) {
             let md = std::fs::read_to_string(&file).map_err(|e| format!("read {file}: {e}"));
             match md {
                 Ok(md) => {
-                    let out = out.unwrap_or_else(|| format!("{}.html", file.trim_end_matches(".md")));
+                    let out =
+                        out.unwrap_or_else(|| format!("{}.html", file.trim_end_matches(".md")));
                     match tuiai_core::mermaid::export_html(&md, std::path::Path::new(&out)).await {
                         Ok(path) => {
                             println!("diagrams written to {}", path.display());
@@ -235,12 +248,20 @@ async fn async_main(cli: Cli) {
                     println!("no skills installed — run: tuiai skills seed");
                 }
                 for s in skills {
-                    println!("{:<24} [{:<7}] {}", s.name, s.mode, s.description.chars().take(60).collect::<String>());
+                    println!(
+                        "{:<24} [{:<7}] {}",
+                        s.name,
+                        s.mode,
+                        s.description.chars().take(60).collect::<String>()
+                    );
                 }
             }
             SkillsCmd::Seed { force } => {
                 let (seeded, skipped) = skills_cmd::seed_skills(force);
-                println!("seeded {seeded} skills (skipped {skipped} existing) into {}", tuiai_core::config::skills_dir().display());
+                println!(
+                    "seeded {seeded} skills (skipped {skipped} existing) into {}",
+                    tuiai_core::config::skills_dir().display()
+                );
             }
             SkillsCmd::Show { name } => match skills_cmd::load_skill(&name) {
                 Ok((n, body)) => {

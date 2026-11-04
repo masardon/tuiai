@@ -14,9 +14,20 @@ use crate::markdown;
 pub enum Popup {
     None,
     Help,
-    Models { items: Vec<String>, selected: usize },
-    Sessions { items: Vec<String>, ids: Vec<String>, selected: usize },
-    Confirm { id: u64, lines: Vec<String>, selected: usize },
+    Models {
+        items: Vec<String>,
+        selected: usize,
+    },
+    Sessions {
+        items: Vec<String>,
+        ids: Vec<String>,
+        selected: usize,
+    },
+    Confirm {
+        id: u64,
+        lines: Vec<String>,
+        selected: usize,
+    },
 }
 
 pub struct App {
@@ -101,7 +112,12 @@ impl App {
     }
 
     pub fn push_user(&mut self, text: &str) {
-        self.transcript.push(Line::styled("┌ you", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)));
+        self.transcript.push(Line::styled(
+            "┌ you",
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+        ));
         for l in markdown::render(text) {
             self.transcript.push(l);
         }
@@ -114,7 +130,9 @@ impl App {
     pub fn start_assistant(&mut self) {
         self.transcript.push(Line::styled(
             "┌ assistant",
-            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
         ));
     }
 
@@ -146,7 +164,12 @@ impl App {
     pub fn push_tool(&mut self, name: &str, preview: &str) {
         self.transcript.push(Line::from(vec![
             Span::styled("⚙ ", Style::default().fg(Color::Cyan)),
-            Span::styled(name.to_string(), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                name.to_string(),
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::styled(format!(" {preview}"), Style::default().fg(Color::DarkGray)),
         ]));
     }
@@ -157,7 +180,13 @@ impl App {
         } else {
             ("✗", Color::Red)
         };
-        let preview: String = result.lines().next().unwrap_or("").chars().take(120).collect();
+        let preview: String = result
+            .lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(120)
+            .collect();
         self.transcript.push(Line::from(vec![
             Span::styled(format!("  {mark} "), Style::default().fg(color)),
             Span::styled(name.to_string(), Style::default().fg(Color::DarkGray)),
@@ -171,12 +200,20 @@ impl App {
             Level::Warn => Color::Yellow,
             Level::Error => Color::Red,
         };
-        self.transcript.push(Line::styled(format!(" ⚑ {msg}"), Style::default().fg(color)));
+        self.transcript.push(Line::styled(
+            format!(" ⚑ {msg}"),
+            Style::default().fg(color),
+        ));
     }
 
     pub fn push_changed(&mut self, files: &[String]) {
         let spans = vec![
-            Span::styled("✏ changed: ", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "✏ changed: ",
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::styled(files.join(", "), Style::default().fg(Color::Green)),
         ];
         self.transcript.push(Line::from(spans));
@@ -184,7 +221,10 @@ impl App {
 
     pub async fn start_turn(&mut self, prompt: &str) {
         if self.turn_active {
-            self.push_notice(Level::Warn, "a turn is already running — Ctrl+C to cancel it");
+            self.push_notice(
+                Level::Warn,
+                "a turn is already running — Ctrl+C to cancel it",
+            );
             return;
         }
         let (ev_tx, ev_rx) = mpsc::channel(256);
@@ -224,12 +264,17 @@ impl App {
             "/exit" | "/quit" => self.should_quit = true,
             "/tokens" => {
                 let (i, o) = self.agent.lock().await.totals;
-                self.push_system(&format!("[session tokens: ↑{i} ↓{o} · window {}k]", self.window / 1000));
+                self.push_system(&format!(
+                    "[session tokens: ↑{i} ↓{o} · window {}k]",
+                    self.window / 1000
+                ));
             }
             "/sessions" => {
                 let g = self.agent.lock().await;
                 let ws = g.workspace_str();
-                let convs = g.store.list_convs(if ws.is_empty() { None } else { Some(&ws) }, 30);
+                let convs = g
+                    .store
+                    .list_convs(if ws.is_empty() { None } else { Some(&ws) }, 30);
                 let items = convs
                     .iter()
                     .map(|c| {
@@ -244,7 +289,11 @@ impl App {
                     })
                     .collect();
                 let ids = convs.iter().map(|c| c.id.clone()).collect();
-                self.popup = Popup::Sessions { items, ids, selected: 0 };
+                self.popup = Popup::Sessions {
+                    items,
+                    ids,
+                    selected: 0,
+                };
             }
             "/model" => {
                 if rest.is_empty() {
@@ -252,7 +301,10 @@ impl App {
                     if models.is_empty() {
                         self.push_system("[no models reported — set with /model <name>]");
                     } else {
-                        self.popup = Popup::Models { items: models, selected: 0 };
+                        self.popup = Popup::Models {
+                            items: models,
+                            selected: 0,
+                        };
                     }
                 } else {
                     let name = rest.trim().to_string();
@@ -278,14 +330,21 @@ impl App {
                     let names: Vec<String> = g.cfg.backends.keys().cloned().collect();
                     let active = g.cfg.backend.clone();
                     drop(g);
-                    self.push_system(&format!("[backends: {} — active: {active}]", names.join(", ")));
+                    self.push_system(&format!(
+                        "[backends: {} — active: {active}]",
+                        names.join(", ")
+                    ));
                 } else {
                     let outcome = {
                         let mut g = self.agent.lock().await;
                         match g.switch_backend(rest.trim()) {
                             Ok(()) => {
                                 self.window = g.provider.window(&g.cfg);
-                                let label = format!("[backend → {} · model {}]", g.cfg.backend, g.provider.model());
+                                let label = format!(
+                                    "[backend → {} · model {}]",
+                                    g.cfg.backend,
+                                    g.provider.model()
+                                );
                                 let _ = g.cfg.save();
                                 label
                             }
@@ -293,7 +352,7 @@ impl App {
                         }
                     };
                     if outcome.starts_with("⚑") {
-                        self.push_notice(Level::Error, &outcome.trim_start_matches("⚑ ").to_string());
+                        self.push_notice(Level::Error, outcome.trim_start_matches("⚑ "));
                     } else {
                         self.push_system(&outcome);
                     }
@@ -321,7 +380,10 @@ impl App {
                 } else {
                     let out = std::path::PathBuf::from("tuiai-diagrams.html");
                     match tuiai_core::mermaid::export_html(&last, &out).await {
-                        Ok(p) => self.push_system(&format!("[diagrams → {} — open it in a browser]", p.display())),
+                        Ok(p) => self.push_system(&format!(
+                            "[diagrams → {} — open it in a browser]",
+                            p.display()
+                        )),
                         Err(e) => self.push_notice(Level::Error, &e),
                     }
                 }
@@ -334,12 +396,22 @@ impl App {
         if let Popup::Confirm { id, .. } = &self.popup {
             let id = *id;
             if let Some(tx) = &self.confirm_tx {
-                let _ = tx.send(ConfirmDecision { id, approved, always }).await;
+                let _ = tx
+                    .send(ConfirmDecision {
+                        id,
+                        approved,
+                        always,
+                    })
+                    .await;
             }
         }
         self.popup = Popup::None;
         if approved {
-            self.push_system(if always { "[approved — auto for the rest of this turn]" } else { "[approved]" });
+            self.push_system(if always {
+                "[approved — auto for the rest of this turn]"
+            } else {
+                "[approved]"
+            });
         } else {
             self.push_system("[declined]");
         }

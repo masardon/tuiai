@@ -9,7 +9,10 @@ pub fn import_all(from: Option<String>) -> Result<String, String> {
         .unwrap_or_else(|| PathBuf::from(&home).join(".config/termux-ai"));
     let cfg_path = src_dir.join("config.json");
     if !cfg_path.exists() {
-        return Err(format!("no termux-ai config at {} — pass --from <dir>", cfg_path.display()));
+        return Err(format!(
+            "no termux-ai config at {} — pass --from <dir>",
+            cfg_path.display()
+        ));
     }
     let cfg = import_from_termux(&cfg_path)?;
     let existing = Config::load();
@@ -18,21 +21,26 @@ pub fn import_all(from: Option<String>) -> Result<String, String> {
         let _ = existing;
     }
     cfg.save().map_err(|e| e.to_string())?;
-    let mut report = vec![format!("config imported: backend={}, {} profiles", cfg.backend, cfg.backends.len())];
+    let mut report = vec![format!(
+        "config imported: backend={}, {} profiles",
+        cfg.backend,
+        cfg.backends.len()
+    )];
 
     let skills_src = src_dir.join("skills");
     let skills_dst = tuiai_core::config::skills_dir();
     if skills_src.is_dir() {
         let _ = std::fs::create_dir_all(&skills_dst);
         let mut n = 0;
-        for e in std::fs::read_dir(&skills_src).map_err(|e| e.to_string())?.flatten() {
+        for e in std::fs::read_dir(&skills_src)
+            .map_err(|e| e.to_string())?
+            .flatten()
+        {
             let p = e.path();
             if p.extension().map(|x| x == "md").unwrap_or(false) {
                 let dst = skills_dst.join(p.file_name().unwrap());
-                if !dst.exists() {
-                    if std::fs::copy(&p, &dst).is_ok() {
-                        n += 1;
-                    }
+                if !dst.exists() && std::fs::copy(&p, &dst).is_ok() {
+                    n += 1;
                 }
             }
         }
@@ -42,7 +50,9 @@ pub fn import_all(from: Option<String>) -> Result<String, String> {
     let db_src = src_dir.join("ai_history.db");
     if db_src.exists() {
         match import_db(&db_src) {
-            Ok((convs, msgs)) => report.push(format!("history imported: {convs} conversations, {msgs} messages")),
+            Ok((convs, msgs)) => report.push(format!(
+                "history imported: {convs} conversations, {msgs} messages"
+            )),
             Err(e) => report.push(format!("history import failed (skipped): {e}")),
         }
     }
@@ -50,16 +60,16 @@ pub fn import_all(from: Option<String>) -> Result<String, String> {
 }
 
 fn import_db(src: &std::path::Path) -> Result<(usize, usize), String> {
-    let source = rusqlite::Connection::open_with_flags(
-        src,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .map_err(|e| e.to_string())?;
+    let source =
+        rusqlite::Connection::open_with_flags(src, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| e.to_string())?;
     let store = tuiai_core::store::Store::open();
     let has_convs = source
-        .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('conversations','messages')", [], |r| {
-            r.get::<_, i64>(0)
-        })
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('conversations','messages')",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
         .unwrap_or(0)
         >= 2;
     if !has_convs {
@@ -97,15 +107,36 @@ fn import_db(src: &std::path::Path) -> Result<(usize, usize), String> {
             "SELECT CAST({id_c} AS TEXT), title, workspace, {tag_c}, {model_c}, {created_c}, {updated_c} FROM conversations ORDER BY {id_c} ASC"
         );
         let mut stmt = source.prepare(&sql).map_err(|e| e.to_string())?;
-        let rows: Vec<(String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> = stmt
+        type ConvRow = (
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        );
+        let rows: Vec<ConvRow> = stmt
             .query_map([], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
             })
             .map_err(|e| e.to_string())?
             .flatten()
             .collect();
         for (id, title, ws, tag, model, created, updated) in rows {
-            let title = if title.is_empty() { "(imported)".to_string() } else { title };
+            let title = if title.is_empty() {
+                "(imported)".to_string()
+            } else {
+                title
+            };
             store.import_conv(
                 &id,
                 &title,
@@ -144,7 +175,12 @@ fn import_db(src: &std::path::Path) -> Result<(usize, usize), String> {
             .flatten()
             .collect();
         for (conv, role, content, ts) in rows {
-            store.import_msg(&conv, &role, &content.unwrap_or_default(), parse_ts(ts.as_deref()));
+            store.import_msg(
+                &conv,
+                &role,
+                &content.unwrap_or_default(),
+                parse_ts(ts.as_deref()),
+            );
             msg_count += 1;
         }
     }

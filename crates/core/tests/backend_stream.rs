@@ -40,8 +40,12 @@ fn openai_provider(base: String) -> Provider {
     Provider::from_config(&cfg)
 }
 
+#[allow(clippy::field_reassign_with_default)]
 fn test_config(base: String) -> tuiai_core::config::Config {
-    std::env::set_var("TUIAI_CONFIG_DIR", format!("/tmp/tuiai-test-{}", std::process::id()));
+    std::env::set_var(
+        "TUIAI_CONFIG_DIR",
+        format!("/tmp/tuiai-test-{}", std::process::id()),
+    );
     let mut cfg = tuiai_core::config::Config::default();
     cfg.backend = "mock".into();
     cfg.backends.insert(
@@ -60,7 +64,9 @@ fn test_config(base: String) -> tuiai_core::config::Config {
     cfg
 }
 
-async fn collect(mut rx: tuiai_core::backend::EventRx) -> Vec<Result<StreamEvent, tuiai_core::backend::BError>> {
+async fn collect(
+    mut rx: tuiai_core::backend::EventRx,
+) -> Vec<Result<StreamEvent, tuiai_core::backend::BError>> {
     let mut out = vec![];
     while let Some(evt) = rx.recv().await {
         out.push(evt);
@@ -91,24 +97,38 @@ async fn openai_stream_text_tools_usage_finish() {
         })
         .collect();
     assert_eq!(texts, "Hello");
-    assert!(events.iter().any(|e| matches!(e, Ok(StreamEvent::ToolCallStart { name, .. }) if name == "read_file")));
-    assert!(events.iter().any(|e| matches!(e, Ok(StreamEvent::ToolCallDelta { json, .. }) if json.contains("a.py"))));
-    assert!(events.iter().any(|e| matches!(e, Ok(StreamEvent::Usage { input: 10, output: 5 }))));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Ok(StreamEvent::ToolCallStart { name, .. }) if name == "read_file")));
+    assert!(events.iter().any(
+        |e| matches!(e, Ok(StreamEvent::ToolCallDelta { json, .. }) if json.contains("a.py"))
+    ));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Ok(StreamEvent::Usage {
+            input: 10,
+            output: 5
+        })
+    )));
     assert!(events.iter().any(|e| matches!(e, Ok(StreamEvent::Finish(f)) if f == &tuiai_core::backend::FinishReason::ToolUse)));
 }
 
 #[tokio::test]
 async fn midstream_error_event_is_surfaced_not_swallowed() {
-    let body = chunked(&[r#"data: {"error":{"message":"overloaded_error","type":"overloaded_error"}}"#]);
+    let body =
+        chunked(&[r#"data: {"error":{"message":"overloaded_error","type":"overloaded_error"}}"#]);
     let base = mock_server(vec![sse_response(&body)]).await;
     let provider = openai_provider(base);
     let rx = provider.chat_stream(ChatRequest::default()).await.unwrap();
     let events = collect(rx).await;
     let saw_error = events.iter().any(|e| match e {
-            Err(err) => err.message.contains("overloaded"),
-            _ => false,
-        });
-    assert!(saw_error, "stream error must surface as Err, got: {events:?}");
+        Err(err) => err.message.contains("overloaded"),
+        _ => false,
+    });
+    assert!(
+        saw_error,
+        "stream error must surface as Err, got: {events:?}"
+    );
     let saw_text = events.iter().any(|e| matches!(e, Ok(StreamEvent::Text(_))));
     assert!(!saw_text);
 }
@@ -125,20 +145,27 @@ async fn clean_but_empty_stream_is_transient_error() {
     let rx = provider.chat_stream(ChatRequest::default()).await.unwrap();
     let events = collect(rx).await;
     let empty_err = events.iter().any(|e| match e {
-            Err(err) => err.transient && err.message.contains("empty response"),
-            _ => false,
-        });
-    assert!(empty_err, "usage-only stream must trigger empty-response error, got: {events:?}");
+        Err(err) => err.transient && err.message.contains("empty response"),
+        _ => false,
+    });
+    assert!(
+        empty_err,
+        "usage-only stream must trigger empty-response error, got: {events:?}"
+    );
 }
 
 #[tokio::test]
+#[allow(clippy::field_reassign_with_default)]
 async fn anthropic_message_start_only_is_transient_error() {
     let body = chunked(&[
         r#"data: {"type":"message_start","message":{"usage":{"input_tokens":25}}}"#,
         r#"data: {"type":"ping"}"#,
     ]);
     let base = mock_server(vec![sse_response(&body)]).await;
-    std::env::set_var("TUIAI_CONFIG_DIR", format!("/tmp/tuiai-test-{}", std::process::id()));
+    std::env::set_var(
+        "TUIAI_CONFIG_DIR",
+        format!("/tmp/tuiai-test-{}", std::process::id()),
+    );
     let mut cfg = tuiai_core::config::Config::default();
     cfg.backend = "mock".into();
     cfg.backends.insert(
@@ -158,10 +185,13 @@ async fn anthropic_message_start_only_is_transient_error() {
     let rx = provider.chat_stream(ChatRequest::default()).await.unwrap();
     let events = collect(rx).await;
     let empty_err = events.iter().any(|e| match e {
-            Err(err) => err.transient,
-            _ => false,
-        });
-    assert!(empty_err, "message_start with no content must be transient error, got: {events:?}");
+        Err(err) => err.transient,
+        _ => false,
+    });
+    assert!(
+        empty_err,
+        "message_start with no content must be transient error, got: {events:?}"
+    );
 }
 
 #[tokio::test]
@@ -177,13 +207,22 @@ async fn retry_after_429_then_success() {
     let provider = openai_provider(base);
     let rx = provider.chat_stream(ChatRequest::default()).await.unwrap();
     let events = collect(rx).await;
-    assert!(events.iter().any(|e| matches!(e, Ok(StreamEvent::Text(t)) if t == "ok")), "second attempt should succeed: {events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Ok(StreamEvent::Text(t)) if t == "ok")),
+        "second attempt should succeed: {events:?}"
+    );
 }
 
 #[tokio::test]
 async fn stream_options_self_heal_on_400() {
     let body = r#"{"error":{"message":"stream_options is not supported"}}"#;
-    let reject = format!("HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+    let reject = format!(
+        "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
     let ok = sse_response(&chunked(&[
         r#"data: {"choices":[{"delta":{"content":"healed"},"finish_reason":null}]}"#,
         r#"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
@@ -193,5 +232,10 @@ async fn stream_options_self_heal_on_400() {
     let provider = openai_provider(base);
     let rx = provider.chat_stream(ChatRequest::default()).await.unwrap();
     let events = collect(rx).await;
-    assert!(events.iter().any(|e| matches!(e, Ok(StreamEvent::Text(t)) if t == "healed")), "self-heal retry should succeed: {events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Ok(StreamEvent::Text(t)) if t == "healed")),
+        "self-heal retry should succeed: {events:?}"
+    );
 }

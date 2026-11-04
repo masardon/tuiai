@@ -24,7 +24,11 @@ pub fn inline(text: &str, base: Style) -> Vec<Span<'static>> {
     macro_rules! flush {
         () => {
             if !cur.is_empty() {
-                let mut style = if in_code { Style::default().fg(Color::Yellow) } else { base };
+                let mut style = if in_code {
+                    Style::default().fg(Color::Yellow)
+                } else {
+                    base
+                };
                 if !in_code {
                     if bold {
                         style = style.add_modifier(Modifier::BOLD);
@@ -120,7 +124,12 @@ pub fn render(text: &str) -> Vec<Line<'static>> {
                     Style::default().fg(Color::Blue)
                 };
                 if lang == "mermaid" {
-                    out.push(Line::styled("◈ mermaid diagram", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
+                    out.push(Line::styled(
+                        "◈ mermaid diagram",
+                        Style::default()
+                            .fg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD),
+                    ));
                 }
                 for cl in &code_lines {
                     out.push(Line::styled(format!("│ {cl}"), style));
@@ -143,13 +152,19 @@ pub fn render(text: &str) -> Vec<Line<'static>> {
             let text = trimmed.trim_start_matches('#').trim();
             out.push(heading(text, level));
         } else if trimmed == "---" || trimmed == "***" {
-            out.push(Line::styled("─".repeat(40), Style::default().fg(Color::DarkGray)));
+            out.push(Line::styled(
+                "─".repeat(40),
+                Style::default().fg(Color::DarkGray),
+            ));
         } else if trimmed.starts_with('>') {
             out.push(Line::styled(
                 format!("│ {}", trimmed.trim_start_matches('>')),
                 Style::default().fg(Color::DarkGray),
             ));
-        } else if trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ") {
+        } else if trimmed.starts_with("- ")
+            || trimmed.starts_with("* ")
+            || trimmed.starts_with("+ ")
+        {
             let text = trimmed[2..].to_string();
             let mut spans = vec![Span::styled("• ", Style::default().fg(Color::Cyan))];
             spans.extend(inline(&text, base));
@@ -157,10 +172,16 @@ pub fn render(text: &str) -> Vec<Line<'static>> {
         } else if let Some(rest) = numbered(trimmed) {
             let digits: String = trimmed.chars().take_while(|c| c.is_ascii_digit()).collect();
             let mut spans = inline(rest, base);
-            spans.insert(0, Span::styled(format!("{digits}. "), Style::default().fg(Color::Yellow)));
+            spans.insert(
+                0,
+                Span::styled(format!("{digits}. "), Style::default().fg(Color::Yellow)),
+            );
             out.push(Line::from(spans));
         } else if trimmed.starts_with('|') {
-            out.push(Line::styled(raw.to_string(), Style::default().fg(Color::Green)));
+            out.push(Line::styled(
+                raw.to_string(),
+                Style::default().fg(Color::Green),
+            ));
         } else if trimmed.is_empty() {
             out.push(Line::styled("", base));
         } else {
@@ -169,7 +190,10 @@ pub fn render(text: &str) -> Vec<Line<'static>> {
     }
     if in_code {
         for cl in &code_lines {
-            out.push(Line::styled(format!("│ {cl}"), Style::default().fg(Color::Blue)));
+            out.push(Line::styled(
+                format!("│ {cl}"),
+                Style::default().fg(Color::Blue),
+            ));
         }
     }
     out
@@ -193,7 +217,9 @@ mod tests {
         let md = "# Title\n\nSome **bold** and `code`.\n\n```mermaid\ngraph TD\nA-->B\n```\n- item one\n1. first";
         let lines = render(md);
         assert!(lines.iter().any(|l| l.to_string().contains("# Title")));
-        assert!(lines.iter().any(|l| l.to_string().contains("◈ mermaid diagram")));
+        assert!(lines
+            .iter()
+            .any(|l| l.to_string().contains("◈ mermaid diagram")));
         assert!(lines.iter().any(|l| l.to_string().contains("graph TD")));
         assert!(lines.iter().any(|l| l.to_string().contains("• item one")));
         assert!(lines.iter().any(|l| l.to_string().contains("1. first")));

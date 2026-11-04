@@ -22,18 +22,29 @@ pub async fn run(cfg: Config) -> std::io::Result<()> {
 
 fn setup() -> std::io::Result<Terminal<CrosstermBackend<std::io::Stdout>>> {
     crossterm::terminal::enable_raw_mode()?;
-    crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen, crossterm::event::EnableMouseCapture)?;
+    crossterm::execute!(
+        std::io::stdout(),
+        crossterm::terminal::EnterAlternateScreen,
+        crossterm::event::EnableMouseCapture
+    )?;
     let backend = CrosstermBackend::new(std::io::stdout());
     Terminal::new(backend)
 }
 
 fn restore(mut terminal: Terminal<CrosstermBackend<std::io::Stdout>>) -> std::io::Result<()> {
-    crossterm::execute!(std::io::stdout(), crossterm::event::DisableMouseCapture, crossterm::terminal::LeaveAlternateScreen)?;
+    crossterm::execute!(
+        std::io::stdout(),
+        crossterm::event::DisableMouseCapture,
+        crossterm::terminal::LeaveAlternateScreen
+    )?;
     crossterm::terminal::disable_raw_mode()?;
     terminal.show_cursor()
 }
 
-async fn event_loop(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, cfg: Config) -> std::io::Result<()> {
+async fn event_loop(
+    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    cfg: Config,
+) -> std::io::Result<()> {
     let mut app = App::new(cfg);
     {
         let note = {
@@ -103,7 +114,9 @@ async fn handle_agent_event(app: &mut App, event: AgentEvent) {
             app.streaming_note = Some(format!("{name}…"));
             app.scroll = u16::MAX;
         }
-        AgentEvent::ToolResult { ok, name, result, .. } => {
+        AgentEvent::ToolResult {
+            ok, name, result, ..
+        } => {
             app.push_tool_result(ok, &name, &result);
             app.streaming_note = None;
         }
@@ -112,9 +125,17 @@ async fn handle_agent_event(app: &mut App, event: AgentEvent) {
         }
         AgentEvent::ConfirmRequired { id, calls } => {
             let lines = app.confirm_lines(&calls);
-            app.popup = Popup::Confirm { id, lines, selected: 0 };
+            app.popup = Popup::Confirm {
+                id,
+                lines,
+                selected: 0,
+            };
         }
-        AgentEvent::Usage { input_tokens, output_tokens, .. } => {
+        AgentEvent::Usage {
+            input_tokens,
+            output_tokens,
+            ..
+        } => {
             app.last_usage = Some((input_tokens, output_tokens));
         }
         AgentEvent::Changed { files } => {
@@ -143,7 +164,9 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             match key.code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => app.confirm(true, false).await,
                 KeyCode::Char('a') | KeyCode::Char('A') => app.confirm(true, true).await,
-                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Enter => app.confirm(false, false).await,
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Enter => {
+                    app.confirm(false, false).await
+                }
                 KeyCode::Up => *selected = selected.saturating_sub(1),
                 KeyCode::Down => *selected += 1,
                 _ => {}
@@ -179,7 +202,11 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             }
             return false;
         }
-        Popup::Sessions { items, ids, selected } => {
+        Popup::Sessions {
+            items,
+            ids,
+            selected,
+        } => {
             let len = items.len();
             match key.code {
                 KeyCode::Esc => app.popup = Popup::None,
@@ -192,7 +219,9 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                             g.load_conv(&id);
                         }
                         app.transcript.clear();
-                        app.push_system("[session loaded — history in model context; transcript cleared]");
+                        app.push_system(
+                            "[session loaded — history in model context; transcript cleared]",
+                        );
                     }
                     app.popup = Popup::None;
                 }
@@ -225,7 +254,11 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                     let stop = app.agent.lock().await.stop.clone();
                     stop.store(true, std::sync::atomic::Ordering::SeqCst);
                     app.push_system("[cancelling turn…]");
-                } else if app.last_ctrl_c.map(|t| t.elapsed() < Duration::from_secs(2)).unwrap_or(false) {
+                } else if app
+                    .last_ctrl_c
+                    .map(|t| t.elapsed() < Duration::from_secs(2))
+                    .unwrap_or(false)
+                {
                     return true;
                 } else {
                     app.last_ctrl_c = Some(std::time::Instant::now());
@@ -260,7 +293,10 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
         }
         KeyCode::Up => {
             if !app.input_history.is_empty() {
-                let idx = app.history_idx.map(|i| i.saturating_sub(1)).unwrap_or(app.input_history.len().saturating_sub(1));
+                let idx = app
+                    .history_idx
+                    .map(|i| i.saturating_sub(1))
+                    .unwrap_or(app.input_history.len().saturating_sub(1));
                 app.history_idx = Some(idx);
                 app.input = app.input_history[idx].clone();
             }

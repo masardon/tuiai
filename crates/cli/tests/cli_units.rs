@@ -31,12 +31,12 @@ fn find_json(out: &str, id: i64) -> serde_json::Value {
 
 #[test]
 fn mcp_initialize_and_tools_list() {
-    let out = spawn_mcp(
-        concat!(
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#, "\n",
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, "\n",
-        ),
-    );
+    let out = spawn_mcp(concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        "\n",
+    ));
     let init = find_json(&out, 1);
     assert!(init["result"]["serverInfo"]["name"] == "tuiai");
     let list = find_json(&out, 2);
@@ -45,7 +45,10 @@ fn mcp_initialize_and_tools_list() {
     assert!(names.contains(&"read_file"));
     assert!(names.contains(&"graphify"));
     assert!(names.contains(&"fetch_url"));
-    assert!(!names.contains(&"write_file"), "plan mode must not expose write tools");
+    assert!(
+        !names.contains(&"write_file"),
+        "plan mode must not expose write tools"
+    );
 }
 
 #[test]

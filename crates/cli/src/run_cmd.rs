@@ -69,7 +69,8 @@ pub async fn run(args: RunArgs) -> i32 {
     let (ev_tx, mut ev_rx) = mpsc::channel(256);
     let (confirm_tx, confirm_rx) = mpsc::channel(8);
     let stop = agent.stop.clone();
-    let handle = tokio::spawn(async move { agent.run_turn(&prompt, ev_tx, Some(confirm_rx)).await });
+    let handle =
+        tokio::spawn(async move { agent.run_turn(&prompt, ev_tx, Some(confirm_rx)).await });
 
     tokio::spawn(async move {
         let _ = tokio::signal::ctrl_c().await;
@@ -98,10 +99,18 @@ pub async fn run(args: RunArgs) -> i32 {
                     eprintln!("⚙ {name} {preview}");
                 }
             }
-            AgentEvent::ToolResult { ok, name, result, .. } => {
+            AgentEvent::ToolResult {
+                ok, name, result, ..
+            } => {
                 if !args.json {
                     let mark = if *ok { "✓" } else { "✗" };
-                    let head: String = result.lines().next().unwrap_or("").chars().take(100).collect();
+                    let head: String = result
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .take(100)
+                        .collect();
                     eprintln!("  {mark} {name} {head}");
                 }
             }
@@ -120,7 +129,13 @@ pub async fn run(args: RunArgs) -> i32 {
                     if !args.json {
                         eprintln!("⚙ auto-approving {} action(s)", calls.len());
                     }
-                    let _ = confirm_tx.send(ConfirmDecision { id: *id, approved: true, always: false }).await;
+                    let _ = confirm_tx
+                        .send(ConfirmDecision {
+                            id: *id,
+                            approved: true,
+                            always: false,
+                        })
+                        .await;
                 } else {
                     eprintln!("{}", "─".repeat(50));
                     for c in calls {
@@ -139,11 +154,19 @@ pub async fn run(args: RunArgs) -> i32 {
                     let approved = answer == "y" || answer == "yes";
                     let always = answer == "a";
                     let _ = confirm_tx
-                        .send(ConfirmDecision { id: *id, approved: approved || always, always })
+                        .send(ConfirmDecision {
+                            id: *id,
+                            approved: approved || always,
+                            always,
+                        })
                         .await;
                 }
             }
-            AgentEvent::Usage { input_tokens, output_tokens, .. } => {
+            AgentEvent::Usage {
+                input_tokens,
+                output_tokens,
+                ..
+            } => {
                 if !args.json {
                     eprintln!("↑{input_tokens} ↓{output_tokens}");
                 }

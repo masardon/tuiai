@@ -5,14 +5,20 @@ use serde_json::{json, Value};
 use tuiai_core::tools::{self, ToolCtx};
 
 pub fn mcp_build_mode() -> bool {
-    std::env::var("TUIAI_MCP_BUILD").map(|v| v == "1").unwrap_or(false)
+    std::env::var("TUIAI_MCP_BUILD")
+        .map(|v| v == "1")
+        .unwrap_or(false)
 }
 
 pub async fn run_stdio() -> i32 {
     let build = mcp_build_mode();
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
-    let _ = writeln!(stderr_banner(), "[tuiai-mcp] stdio server ready (mode: {})", if build { "build" } else { "plan (read-only)" });
+    let _ = writeln!(
+        stderr_banner(),
+        "[tuiai-mcp] stdio server ready (mode: {})",
+        if build { "build" } else { "plan (read-only)" }
+    );
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
@@ -47,7 +53,11 @@ pub async fn run_stdio() -> i32 {
             }
             "tools/call" => {
                 let params = msg.get("params").cloned().unwrap_or(json!({}));
-                let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+                let name = params
+                    .get("name")
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
                 call_tool(&name, &args, build).await
             }
@@ -57,7 +67,10 @@ pub async fn run_stdio() -> i32 {
             Ok(v) => json!({"jsonrpc": "2.0", "id": id, "result": v}),
             Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": e}}),
         };
-        if writeln!(stdout, "{response}").and_then(|_| stdout.flush()).is_err() {
+        if writeln!(stdout, "{response}")
+            .and_then(|_| stdout.flush())
+            .is_err()
+        {
             break;
         }
     }
@@ -70,7 +83,10 @@ fn stderr_banner() -> std::io::Stderr {
 
 async fn call_tool(name: &str, args: &Value, build: bool) -> Result<Value, String> {
     if name == "chat" {
-        return Err("the 'chat' tool requires a model round-trip — use the HTTP daemon (/chat) instead".into());
+        return Err(
+            "the 'chat' tool requires a model round-trip — use the HTTP daemon (/chat) instead"
+                .into(),
+        );
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let cfg = tuiai_core::config::Config::load();

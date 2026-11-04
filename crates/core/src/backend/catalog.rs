@@ -19,17 +19,21 @@ pub fn context_window(model: &str) -> Option<u64> {
         16_385
     } else if has(&["claude"]) {
         200_000
-    } else if has(&["claude-3-opus", "claude-2"]) {
-        200_000
     } else if has(&["deepseek"]) {
         64_000
-    } else if has(&["llama-3.3", "llama3.3"]) || (has(&["llama"]) && has(&["70b"])) {
+    } else if has(&[
+        "llama-3.3",
+        "llama3.3",
+        "llama-3.1",
+        "llama3.1",
+        "llama-3.2",
+        "llama3.2",
+    ]) || (has(&["llama"]) && has(&["70b"]))
+    {
         128_000
-    } else if has(&["llama-3.1", "llama3.1"]) || has(&["llama-3.2", "llama3.2"]) {
-        128_000
-    } else if has(&["qwen2.5", "qwen3", "qwen-2.5", "qwen-3"]) {
-        32_000
-    } else if has(&["mistral", "mixtral"]) {
+    } else if has(&[
+        "qwen2.5", "qwen3", "qwen-2.5", "qwen-3", "mistral", "mixtral",
+    ]) {
         32_000
     } else if has(&["grok"]) {
         131_072
@@ -88,7 +92,10 @@ mod tests {
     #[test]
     fn windows() {
         assert_eq!(context_window("gpt-4o").unwrap(), 128_000);
-        assert_eq!(context_window("claude-3-5-sonnet-20241022").unwrap(), 200_000);
+        assert_eq!(
+            context_window("claude-3-5-sonnet-20241022").unwrap(),
+            200_000
+        );
         assert_eq!(context_window("gemini-1.5-flash").unwrap(), 1_000_000);
         assert_eq!(context_window("qwen2.5:3b").unwrap(), 32_000);
         assert!(context_window("totally-unknown-model").is_none());

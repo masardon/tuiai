@@ -33,7 +33,10 @@ impl Store {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         }
-        let mut store = Store { conn, fts_enabled: false };
+        let mut store = Store {
+            conn,
+            fts_enabled: false,
+        };
         store.init();
         store
     }
@@ -78,7 +81,13 @@ impl Store {
         self.fts_enabled = fts.is_ok();
     }
 
-    pub fn create_conv(&self, title: &str, workspace: &str, model: &str, tag: Option<&str>) -> String {
+    pub fn create_conv(
+        &self,
+        title: &str,
+        workspace: &str,
+        model: &str,
+        tag: Option<&str>,
+    ) -> String {
         let id = crate::util::new_id();
         let now = crate::util::now_ts();
         let title: String = title.chars().take(80).collect();
@@ -104,15 +113,18 @@ impl Store {
     }
 
     pub fn get_msgs(&self, conv: &str) -> Vec<(String, String)> {
-        let mut stmt = match self.conn.prepare(
-            "SELECT role, content FROM messages WHERE conv_id = ? ORDER BY id ASC",
-        ) {
+        let mut stmt = match self
+            .conn
+            .prepare("SELECT role, content FROM messages WHERE conv_id = ? ORDER BY id ASC")
+        {
             Ok(s) => s,
             Err(_) => return vec![],
         };
-        stmt.query_map(params![conv], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
-            .map(|rows| rows.flatten().collect())
-            .unwrap_or_default()
+        stmt.query_map(params![conv], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
     }
 
     fn conv_info_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConvInfo> {
@@ -147,9 +159,13 @@ impl Store {
         };
         let map = |rows: rusqlite::MappedRows<_>| rows.flatten().collect();
         if let Some(ws) = workspace {
-            stmt.query_map(params![ws], Self::conv_info_from).map(map).unwrap_or_default()
+            stmt.query_map(params![ws], Self::conv_info_from)
+                .map(map)
+                .unwrap_or_default()
         } else {
-            stmt.query_map([], Self::conv_info_from).map(map).unwrap_or_default()
+            stmt.query_map([], Self::conv_info_from)
+                .map(map)
+                .unwrap_or_default()
         }
     }
 
@@ -186,7 +202,10 @@ impl Store {
     pub fn get_conv(&self, id: &str) -> Option<ConvInfo> {
         self.conn
             .query_row(
-                &format!("SELECT {} FROM conversations c WHERE c.id = ?", Self::CONV_COLS),
+                &format!(
+                    "SELECT {} FROM conversations c WHERE c.id = ?",
+                    Self::CONV_COLS
+                ),
                 params![id],
                 Self::conv_info_from,
             )
@@ -210,9 +229,15 @@ impl Store {
     }
 
     pub fn delete_conv(&self, id: &str) {
-        let _ = self.conn.execute("DELETE FROM messages WHERE conv_id = ?", params![id]);
-        let _ = self.conn.execute("DELETE FROM conversations WHERE id = ?", params![id]);
-        let _ = self.conn.execute("DELETE FROM usage_log WHERE conv_id = ?", params![id]);
+        let _ = self
+            .conn
+            .execute("DELETE FROM messages WHERE conv_id = ?", params![id]);
+        let _ = self
+            .conn
+            .execute("DELETE FROM conversations WHERE id = ?", params![id]);
+        let _ = self
+            .conn
+            .execute("DELETE FROM usage_log WHERE conv_id = ?", params![id]);
     }
 
     pub fn undo_last_pair(&self, conv: &str) -> bool {
@@ -237,9 +262,13 @@ impl Store {
             .optional()
             .ok()
             .flatten();
-        let _ = self.conn.execute("DELETE FROM messages WHERE id = ?", params![aid]);
+        let _ = self
+            .conn
+            .execute("DELETE FROM messages WHERE id = ?", params![aid]);
         if let Some(uid) = user {
-            let _ = self.conn.execute("DELETE FROM messages WHERE id = ?", params![uid]);
+            let _ = self
+                .conn
+                .execute("DELETE FROM messages WHERE id = ?", params![uid]);
         }
         true
     }
@@ -252,19 +281,31 @@ impl Store {
                  JOIN conversations c ON c.id = m.conv_id
                  JOIN msg_fts f ON f.rowid = m.id
                  WHERE msg_fts MATCH ? {} ORDER BY m.id DESC LIMIT 40",
-                if workspace.is_some() { "AND c.workspace = ?" } else { "" }
+                if workspace.is_some() {
+                    "AND c.workspace = ?"
+                } else {
+                    ""
+                }
             );
             let res = if let Some(ws) = workspace {
                 self.conn.prepare(&sql).and_then(|mut s| {
                     s.query_map(params![phrase, ws], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
                     })
                     .map(|rows| rows.flatten().collect::<Vec<(String, String, String)>>())
                 })
             } else {
                 self.conn.prepare(&sql).and_then(|mut s| {
                     s.query_map(params![phrase], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
                     })
                     .map(|rows| rows.flatten().collect::<Vec<(String, String, String)>>())
                 })
@@ -278,19 +319,31 @@ impl Store {
             "SELECT c.id, c.title, substr(m.content, 1, 200) FROM messages m
              JOIN conversations c ON c.id = m.conv_id
              WHERE m.content LIKE ? ESCAPE '\\' {} ORDER BY m.id DESC LIMIT 40",
-            if workspace.is_some() { "AND c.workspace = ?" } else { "" }
+            if workspace.is_some() {
+                "AND c.workspace = ?"
+            } else {
+                ""
+            }
         );
         let res = if let Some(ws) = workspace {
             self.conn.prepare(&sql).and_then(|mut s| {
                 s.query_map(params![like, ws], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
                 })
                 .map(|rows| rows.flatten().collect::<Vec<(String, String, String)>>())
             })
         } else {
             self.conn.prepare(&sql).and_then(|mut s| {
                 s.query_map(params![like], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
                 })
                 .map(|rows| rows.flatten().collect::<Vec<(String, String, String)>>())
             })
@@ -298,7 +351,17 @@ impl Store {
         res.unwrap_or_default()
     }
 
-    pub fn import_conv(&self, id: &str, title: &str, workspace: &str, tag: Option<&str>, model: &str, created: i64, updated: i64) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn import_conv(
+        &self,
+        id: &str,
+        title: &str,
+        workspace: &str,
+        tag: Option<&str>,
+        model: &str,
+        created: i64,
+        updated: i64,
+    ) {
         let _ = self.conn.execute(
             "INSERT OR IGNORE INTO conversations(id, title, workspace, tag, model, created, updated) VALUES (?,?,?,?,?,?,?)",
             params![id, title, workspace, tag, model, created, updated],
@@ -324,7 +387,10 @@ impl Store {
                     .map(|e| e.path())
                     .filter(|p| {
                         p.file_name()
-                            .map(|n| n.to_string_lossy().starts_with("backup-") && n.to_string_lossy().ends_with(".db"))
+                            .map(|n| {
+                                n.to_string_lossy().starts_with("backup-")
+                                    && n.to_string_lossy().ends_with(".db")
+                            })
                             .unwrap_or(false)
                     })
                     .collect()
@@ -352,9 +418,15 @@ impl Store {
             Ok(s) => s,
             Err(_) => return vec![],
         };
-        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?, r.get::<_, u64>(2)?)))
-            .map(|rows| rows.flatten().collect())
-            .unwrap_or_default()
+        stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, u64>(1)?,
+                r.get::<_, u64>(2)?,
+            ))
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
     }
 
     pub fn export_md(&self, conv: &str) -> Option<String> {
@@ -374,7 +446,16 @@ impl Store {
 pub fn workspace_root(cwd: &Path) -> Option<PathBuf> {
     let mut cur = Some(cwd);
     while let Some(d) = cur {
-        for marker in [".git", "CONTEXT.md", "package.json", "Cargo.toml", "pyproject.toml", "go.mod", "pom.xml", "composer.json"] {
+        for marker in [
+            ".git",
+            "CONTEXT.md",
+            "package.json",
+            "Cargo.toml",
+            "pyproject.toml",
+            "go.mod",
+            "pom.xml",
+            "composer.json",
+        ] {
             if d.join(marker).exists() {
                 return Some(d.to_path_buf());
             }
@@ -389,11 +470,17 @@ mod tests {
     use super::*;
 
     fn test_store() -> Store {
-        let dir = std::env::temp_dir().join(format!("tuiai-store-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().subsec_nanos()));
+        let dir = std::env::temp_dir().join(format!(
+            "tuiai-store-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .subsec_nanos()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         std::env::set_var("TUIAI_CONFIG_DIR", &dir);
-        let store = Store::open();
-        store
+        Store::open()
     }
 
     #[test]

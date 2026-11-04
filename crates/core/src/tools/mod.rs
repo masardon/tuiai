@@ -1,6 +1,6 @@
+pub mod graphify;
 pub mod plan;
 pub mod web;
-pub mod graphify;
 
 use std::path::{Path, PathBuf};
 
@@ -32,8 +32,18 @@ pub struct ToolCtx {
 }
 
 impl ToolCtx {
-    pub fn new(cwd: PathBuf, build_mode: bool, max_file_chars: usize, max_tool_result: usize) -> ToolCtx {
-        ToolCtx { cwd, build_mode, max_file_chars, max_tool_result }
+    pub fn new(
+        cwd: PathBuf,
+        build_mode: bool,
+        max_file_chars: usize,
+        max_tool_result: usize,
+    ) -> ToolCtx {
+        ToolCtx {
+            cwd,
+            build_mode,
+            max_file_chars,
+            max_tool_result,
+        }
     }
 }
 
@@ -42,14 +52,34 @@ pub struct ToolOutput {
     pub changed: Option<String>,
 }
 
+impl std::fmt::Debug for ToolOutput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "ToolOutput({} chars, changed={:?})",
+            self.text.len(),
+            self.changed
+        )
+    }
+}
+
 impl ToolOutput {
     fn text(t: impl Into<String>) -> ToolOutput {
-        ToolOutput { text: t.into(), changed: None }
+        ToolOutput {
+            text: t.into(),
+            changed: None,
+        }
     }
 }
 
 pub const SAFE_TOOLS: &[&str] = &[
-    "read_file", "list_files", "search_files", "fetch_url", "web_search", "graphify", "project_info",
+    "read_file",
+    "list_files",
+    "search_files",
+    "fetch_url",
+    "web_search",
+    "graphify",
+    "project_info",
 ];
 
 pub const GIT_READ_ACTIONS: &[&str] = &["status", "diff", "log", "show"];
@@ -113,7 +143,9 @@ pub fn schemas(build_mode: bool) -> Vec<crate::backend::ToolDef> {
     };
     let web_search = crate::backend::ToolDef {
         name: "web_search".into(),
-        description: "Keyless web search (DuckDuckGo, Wikipedia fallback). Returns titles, URLs, snippets.".into(),
+        description:
+            "Keyless web search (DuckDuckGo, Wikipedia fallback). Returns titles, URLs, snippets."
+                .into(),
         parameters: json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}),
     };
     let graphify = crate::backend::ToolDef {
@@ -170,11 +202,16 @@ pub async fn dispatch(ctx: &ToolCtx, name: &str, args: &Value) -> Result<ToolOut
         "list_files" => list_files(ctx, args),
         "search_files" => search_files(ctx, args),
         "run_command" => run_command(ctx, args).await,
-        "fetch_url" => web::fetch_url(arg_str(args, "url")).await.map(ToolOutput::text),
-        "web_search" => web::web_search(arg_str(args, "query")).await.map(ToolOutput::text),
+        "fetch_url" => web::fetch_url(arg_str(args, "url"))
+            .await
+            .map(ToolOutput::text),
+        "web_search" => web::web_search(arg_str(args, "query"))
+            .await
+            .map(ToolOutput::text),
         "graphify" => {
             let mode = args.get("mode").and_then(|m| m.as_str()).unwrap_or("all");
-            graphify::graphify(&expand_tilde(Path::new(arg_str(args, "path"))), mode).map(ToolOutput::text)
+            graphify::graphify(&expand_tilde(Path::new(arg_str(args, "path"))), mode)
+                .map(ToolOutput::text)
         }
         "project_info" => project_info(ctx, args),
         "git" => git_tool(ctx, args).await,
@@ -193,7 +230,16 @@ fn arg_str_def<'a>(args: &'a Value, key: &str, default: &'a str) -> &'a str {
 
 fn sensitive(path: &str) -> bool {
     let filename = path.rsplit('/').next().unwrap_or(path);
-    for s in [".ssh/", ".aws/", ".git/credentials", ".netrc", ".gnupg/", "tuiai/config.json", "termux-ai/config.json", "/proc/self"] {
+    for s in [
+        ".ssh/",
+        ".aws/",
+        ".git/credentials",
+        ".netrc",
+        ".gnupg/",
+        "tuiai/config.json",
+        "termux-ai/config.json",
+        "/proc/self",
+    ] {
         if path.contains(s) {
             return true;
         }
@@ -225,23 +271,53 @@ fn sandbox_check(ctx: &ToolCtx, path: &str) -> Result<PathBuf, ToolError> {
     let parent = joined
         .parent()
         .and_then(|p| p.canonicalize().ok())
-        .ok_or_else(|| ToolError::s(format!("Error: parent directory of '{path}' does not exist.")))?;
+        .ok_or_else(|| {
+            ToolError::s(format!(
+                "Error: parent directory of '{path}' does not exist."
+            ))
+        })?;
     let file = joined.file_name().and_then(|f| f.to_str()).unwrap_or("");
     if file.is_empty() || file == "." || file == ".." {
         return Err(ToolError::s("Error: invalid target file name."));
     }
-    let mut target = parent.join(file);
-    if target.exists() {
-        if let Ok(canon) = target.canonicalize() {
-            target = canon;
-        }
-    }
+    let target = resolve_final(parent.join(file))
+        .map_err(|e| ToolError::s(format!("Error: cannot resolve '{path}': {e}")))?;
     if !target.starts_with(&cwd) {
         return Err(ToolError::s(format!(
-            "Error: '{path}' is outside the working directory sandbox — use a relative path inside the project."
+            "Error: '{path}' resolves outside the working directory sandbox (symlinks included) — use a relative path inside the project."
         )));
     }
     Ok(target)
+}
+
+fn resolve_final(mut path: PathBuf) -> std::io::Result<PathBuf> {
+    for _ in 0..8 {
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(path),
+            Err(e) => return Err(e),
+        };
+        if !meta.file_type().is_symlink() {
+            if path.exists() {
+                if let Ok(c) = path.canonicalize() {
+                    path = c;
+                }
+            }
+            return Ok(path);
+        }
+        let link = std::fs::read_link(&path)?;
+        path = if link.is_absolute() {
+            link
+        } else {
+            path.parent()
+                .unwrap_or(std::path::Path::new("/"))
+                .join(link)
+        };
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        "too many symlink hops",
+    ))
 }
 
 fn bounded(text: String, max: usize) -> String {
@@ -265,16 +341,20 @@ fn read_file(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
     }
     let full = resolve(ctx, path);
     if full.is_dir() {
-        return Err(ToolError::s(format!("Error: '{path}' is a directory (use list_files).")));
+        return Err(ToolError::s(format!(
+            "Error: '{path}' is a directory (use list_files)."
+        )));
     }
-    let meta = std::fs::metadata(&full).map_err(|_| ToolError::s(format!("Error: file not found: {path}")))?;
+    let meta = std::fs::metadata(&full)
+        .map_err(|_| ToolError::s(format!("Error: file not found: {path}")))?;
     if meta.len() > 8_000_000 {
         return Err(ToolError::s(format!(
             "Error: '{path}' is {} MB — too large to read; read it in ranges (start/end) or search it.",
             meta.len() / 1_000_000
         )));
     }
-    let text = std::fs::read_to_string(&full).map_err(|e| ToolError::s(format!("Error: read '{path}': {e}")))?;
+    let text = std::fs::read_to_string(&full)
+        .map_err(|e| ToolError::s(format!("Error: read '{path}': {e}")))?;
     let total_lines = text.lines().count();
     let (start, end) = (
         args.get("start").and_then(|v| v.as_u64()).map(|v| v.max(1)),
@@ -282,9 +362,15 @@ fn read_file(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
     );
     let (body, header) = if let Some(s) = start {
         let s0 = (s as usize).min(total_lines.max(1));
-        let e0 = end.map(|e| (e as usize).min(total_lines)).unwrap_or(total_lines).max(s0);
+        let e0 = end
+            .map(|e| (e as usize).min(total_lines))
+            .unwrap_or(total_lines)
+            .max(s0);
         let slice: Vec<&str> = text.lines().skip(s0 - 1).take(e0 - s0 + 1).collect();
-        (slice.join("\n"), Some(format!("[lines {s0}-{e0} of {total_lines}]\n")))
+        (
+            slice.join("\n"),
+            Some(format!("[lines {s0}-{e0} of {total_lines}]\n")),
+        )
     } else {
         (text.clone(), None)
     };
@@ -292,7 +378,10 @@ fn read_file(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
     if let Some(h) = header {
         out.push_str(&h);
         if start.is_some() && (end.unwrap_or(total_lines as u64) as usize) < total_lines {
-            out.push_str(&format!("(next: read_file path start={})\n", end.unwrap_or(total_lines as u64) + 1));
+            out.push_str(&format!(
+                "(next: read_file path start={})\n",
+                end.unwrap_or(total_lines as u64) + 1
+            ));
         }
     }
     out.push_str(&bounded(body, ctx.max_file_chars));
@@ -305,8 +394,14 @@ fn write_file(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
     }
     let path = arg_str(args, "path");
     let content = arg_str(args, "content");
-    let append = args.get("append").and_then(|v| v.as_bool()).unwrap_or(false);
-    let allow_empty = args.get("allow_empty").and_then(|v| v.as_bool()).unwrap_or(false);
+    let append = args
+        .get("append")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let allow_empty = args
+        .get("allow_empty")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let target = sandbox_check(ctx, path)?;
     if !append && content.trim().is_empty() && target.exists() {
         let existing = std::fs::read_to_string(&target).unwrap_or_default();
@@ -326,15 +421,24 @@ fn write_file(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
             .append(true)
             .open(&target)
             .map_err(|e| ToolError::s(format!("Error: open '{path}': {e}")))?;
-        f.write_all(content.as_bytes()).map_err(|e| ToolError::s(format!("Error: write: {e}")))?;
+        f.write_all(content.as_bytes())
+            .map_err(|e| ToolError::s(format!("Error: write: {e}")))?;
         content.len()
     } else {
-        std::fs::write(&target, content).map_err(|e| ToolError::s(format!("Error: write '{path}': {e}")))?;
+        std::fs::write(&target, content)
+            .map_err(|e| ToolError::s(format!("Error: write '{path}': {e}")))?;
         content.len()
     };
-    let rel = target.strip_prefix(&ctx.cwd).unwrap_or(&target).to_string_lossy().to_string();
+    let rel = target
+        .strip_prefix(&ctx.cwd)
+        .unwrap_or(&target)
+        .to_string_lossy()
+        .to_string();
     Ok(ToolOutput {
-        text: format!("{} {wrote} chars to {rel}", if append { "Appended" } else { "Wrote" }),
+        text: format!(
+            "{} {wrote} chars to {rel}",
+            if append { "Appended" } else { "Wrote" }
+        ),
         changed: Some(rel),
     })
 }
@@ -346,9 +450,13 @@ fn edit_file(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
     let path = arg_str(args, "path");
     let find = arg_str(args, "find");
     let replace = arg_str(args, "replace");
-    let replace_all = args.get("replace_all").and_then(|v| v.as_bool()).unwrap_or(false);
+    let replace_all = args
+        .get("replace_all")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let target = sandbox_check(ctx, path)?;
-    let text = std::fs::read_to_string(&target).map_err(|_| ToolError::s(format!("Error: file not found: {path}")))?;
+    let text = std::fs::read_to_string(&target)
+        .map_err(|_| ToolError::s(format!("Error: file not found: {path}")))?;
     let count = text.matches(find).count();
     if find.is_empty() {
         return Err(ToolError::s("Error: 'find' must not be empty."));
@@ -369,7 +477,11 @@ fn edit_file(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
         text.replacen(find, replace, 1)
     };
     std::fs::write(&target, &new_text).map_err(|e| ToolError::s(format!("Error: write: {e}")))?;
-    let rel = target.strip_prefix(&ctx.cwd).unwrap_or(&target).to_string_lossy().to_string();
+    let rel = target
+        .strip_prefix(&ctx.cwd)
+        .unwrap_or(&target)
+        .to_string_lossy()
+        .to_string();
     Ok(ToolOutput {
         text: format!("Replaced {count} occurrence(s) in {rel}"),
         changed: Some(rel),
@@ -378,18 +490,23 @@ fn edit_file(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
 
 fn list_files(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
     let base = resolve(ctx, arg_str_def(args, "path", "."));
-    let recursive = args.get("recursive").and_then(|v| v.as_bool()).unwrap_or(false);
+    let recursive = args
+        .get("recursive")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     if !base.is_dir() {
-        return Err(ToolError::s(format!("Error: '{}' is not a directory.", base.display())));
+        return Err(ToolError::s(format!(
+            "Error: '{}' is not a directory.",
+            base.display()
+        )));
     }
     let mut entries: Vec<String> = vec![];
     if recursive {
-        let walker = walkdir::WalkDir::new(&base)
-            .into_iter()
-            .filter_entry(|e| {
-                let name = e.file_name().to_string_lossy();
-                e.depth() == 0 || (!name.starts_with('.') && !graphify::IGNORE_DIRS.contains(&name.as_ref()))
-            });
+        let walker = walkdir::WalkDir::new(&base).into_iter().filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            e.depth() == 0
+                || (!name.starts_with('.') && !graphify::IGNORE_DIRS.contains(&name.as_ref()))
+        });
         for entry in walker.flatten() {
             if entry.depth() == 0 {
                 continue;
@@ -433,10 +550,20 @@ fn search_files(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
         return Err(ToolError::s("Error: 'pattern' is required."));
     }
     let base = expand_tilde(Path::new(arg_str_def(args, "path", ".")));
-    let base = if base.is_absolute() { base } else { ctx.cwd.join(&base) };
-    let ignore_case = args.get("ignore_case").and_then(|v| v.as_bool()).unwrap_or(false);
+    let base = if base.is_absolute() {
+        base
+    } else {
+        ctx.cwd.join(&base)
+    };
+    let ignore_case = args
+        .get("ignore_case")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let context = args.get("context").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-    let max_results = args.get("max_results").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+    let max_results = args
+        .get("max_results")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(50) as usize;
     let glob_filter = args.get("glob").and_then(|v| v.as_str()).unwrap_or("");
     let re = regex::RegexBuilder::new(pattern)
         .case_insensitive(ignore_case)
@@ -448,12 +575,11 @@ fn search_files(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
         let g = glob_filter.trim_start_matches('*');
         Some(regex::Regex::new(&regex::escape(g)).unwrap())
     };
-    let walker = walkdir::WalkDir::new(&base)
-        .into_iter()
-        .filter_entry(|e| {
-            let name = e.file_name().to_string_lossy();
-            e.depth() == 0 || (!name.starts_with('.') && !graphify::IGNORE_DIRS.contains(&name.as_ref()))
-        });
+    let walker = walkdir::WalkDir::new(&base).into_iter().filter_entry(|e| {
+        let name = e.file_name().to_string_lossy();
+        e.depth() == 0
+            || (!name.starts_with('.') && !graphify::IGNORE_DIRS.contains(&name.as_ref()))
+    });
     let mut shown = 0;
     let mut total = 0;
     let mut out = String::new();
@@ -470,7 +596,9 @@ fn search_files(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
                 continue;
             }
         }
-        let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
+        let Ok(text) = std::fs::read_to_string(entry.path()) else {
+            continue;
+        };
         if text.contains('\0') {
             continue;
         }
@@ -493,7 +621,11 @@ fn search_files(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
             }
         }
         if file_matches > 0 {
-            out.push_str(&format!("{}: {} match(es)\n", entry.path().display(), file_matches));
+            out.push_str(&format!(
+                "{}: {} match(es)\n",
+                entry.path().display(),
+                file_matches
+            ));
             out.push_str(&file_out);
         }
         if shown >= max_results {
@@ -537,11 +669,16 @@ pub async fn run_shell(command: &str, cwd: &Path, timeout_secs: u64) -> Result<S
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
-    let child = cmd.spawn().map_err(|e| ToolError::s(format!("Error: spawn bash: {e}")))?;
+    let child = cmd
+        .spawn()
+        .map_err(|e| ToolError::s(format!("Error: spawn bash: {e}")))?;
     let child = child;
     let pid = child.id();
     let fut = async {
-        let output = child.wait_with_output().await.map_err(|e| ToolError::s(format!("Error: {e}")))?;
+        let output = child
+            .wait_with_output()
+            .await
+            .map_err(|e| ToolError::s(format!("Error: {e}")))?;
         Ok(output)
     };
     match tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), fut).await {
@@ -549,7 +686,9 @@ pub async fn run_shell(command: &str, cwd: &Path, timeout_secs: u64) -> Result<S
             if let Some(pid) = pid {
                 kill_group(pid);
             }
-            Err(ToolError::s(format!("Error: timed out after {timeout_secs}s (killed).")))
+            Err(ToolError::s(format!(
+                "Error: timed out after {timeout_secs}s (killed)."
+            )))
         }
         Ok(Err(e)) => Err(e),
         Ok(Ok(output)) => {
@@ -559,7 +698,10 @@ pub async fn run_shell(command: &str, cwd: &Path, timeout_secs: u64) -> Result<S
                 if text.len() + err.len() < 200_000 {
                     text.push_str(&format!("\n[stderr]\n{err}"));
                 } else {
-                    text.push_str(&format!("\n[stderr truncated]\n{}", &err[..err.len().min(20_000)]));
+                    text.push_str(&format!(
+                        "\n[stderr truncated]\n{}",
+                        &err[..err.len().min(20_000)]
+                    ));
                 }
             }
             if text.trim().is_empty() {
@@ -585,9 +727,15 @@ fn project_info(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
     let base = resolve(ctx, arg_str_def(args, "path", "."));
     let mut out = format!("# Project: {}\n", base.display());
     let manifests = [
-        ("Cargo.toml", "rust"), ("package.json", "node"), ("pyproject.toml", "python"),
-        ("requirements.txt", "python"), ("go.mod", "go"), ("Makefile", "make"),
-        ("composer.json", "php"), ("pom.xml", "java"), ("pubspec.yaml", "flutter"),
+        ("Cargo.toml", "rust"),
+        ("package.json", "node"),
+        ("pyproject.toml", "python"),
+        ("requirements.txt", "python"),
+        ("go.mod", "go"),
+        ("Makefile", "make"),
+        ("composer.json", "php"),
+        ("pom.xml", "java"),
+        ("pubspec.yaml", "flutter"),
     ];
     let mut found: Vec<&str> = vec![];
     for (f, label) in manifests {
@@ -620,12 +768,22 @@ fn project_info(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
                 .collect()
         })
         .unwrap_or_default();
-    out.push_str(&format!("- {} top-level entries: {}\n", entries.len(), entries.iter().take(20).cloned().collect::<Vec<_>>().join(", ")));
+    out.push_str(&format!(
+        "- {} top-level entries: {}\n",
+        entries.len(),
+        entries
+            .iter()
+            .take(20)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ")
+    ));
     let file_count = walkdir::WalkDir::new(&base)
         .into_iter()
         .filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
-            e.depth() == 0 || (!name.starts_with('.') && !graphify::IGNORE_DIRS.contains(&name.as_ref()))
+            e.depth() == 0
+                || (!name.starts_with('.') && !graphify::IGNORE_DIRS.contains(&name.as_ref()))
         })
         .flatten()
         .count();
@@ -653,12 +811,21 @@ async fn git_tool(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> 
     let action = arg_str(args, "action");
     let read_only = GIT_READ_ACTIONS.contains(&action);
     if !read_only && !ctx.build_mode {
-        return Err(ToolError::s(format!("Error: 'git {action}' requires Build mode.")));
+        return Err(ToolError::s(format!(
+            "Error: 'git {action}' requires Build mode."
+        )));
     }
-    let mut argv: Vec<String> = ["-c", "core.fsmonitor=false", "-c", "core.pager=cat", "--no-optional-locks", action]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let mut argv: Vec<String> = [
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.pager=cat",
+        "--no-optional-locks",
+        action,
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
     match action {
         "status" => {}
         "log" => {
@@ -709,26 +876,34 @@ async fn git_tool(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> 
             argv.push("-m".into());
             argv.push(message.to_string());
         }
-        _ => return Err(ToolError::s(format!("Error: unknown git action '{action}'."))),
+        _ => {
+            return Err(ToolError::s(format!(
+                "Error: unknown git action '{action}'."
+            )))
+        }
     }
     let mut cmd = tokio::process::Command::new("git");
     cmd.args(&argv).current_dir(&ctx.cwd);
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(30),
-        cmd.output(),
-    )
-    .await
-    .map_err(|_| ToolError::s("Error: git timed out."))?
-    .map_err(|e| ToolError::s(format!("Error: git: {e}")))?;
+    let output = tokio::time::timeout(std::time::Duration::from_secs(30), cmd.output())
+        .await
+        .map_err(|_| ToolError::s("Error: git timed out."))?
+        .map_err(|e| ToolError::s(format!("Error: git: {e}")))?;
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     let err = String::from_utf8_lossy(&output.stderr).into_owned();
     if !err.trim().is_empty() {
         text.push_str(&err);
     }
     if !output.status.success() {
-        return Err(ToolError::s(format!("Error: git {action} failed: {}", bounded(text, 2000))));
+        return Err(ToolError::s(format!(
+            "Error: git {action} failed: {}",
+            bounded(text, 2000)
+        )));
     }
-    let changed = if action == "commit" { Some("git:commit".into()) } else { None };
+    let changed = if action == "commit" {
+        Some("git:commit".into())
+    } else {
+        None
+    };
     Ok(ToolOutput {
         text: bounded(text, ctx.max_tool_result),
         changed,
@@ -741,7 +916,9 @@ async fn clone_repo(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError
     }
     let url = arg_str(args, "url");
     if !url.starts_with("https://") {
-        return Err(ToolError::s("Error: clone_repo only supports https:// URLs (ssh/git@/file are blocked)."));
+        return Err(ToolError::s(
+            "Error: clone_repo only supports https:// URLs (ssh/git@/file are blocked).",
+        ));
     }
     let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(1);
     let target = std::env::temp_dir().join(format!("tuiai-clone-{}", crate::util::new_id()));
@@ -756,22 +933,33 @@ async fn clone_repo(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError
     cmd.args(&argv).kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
-    let child = cmd.spawn().map_err(|e| ToolError::s(format!("Error: spawn git: {e}")))?;
+    let child = cmd
+        .spawn()
+        .map_err(|e| ToolError::s(format!("Error: spawn git: {e}")))?;
     let mut child = child;
     let pid = child.id();
-    let fut = async { child.wait().await.map_err(|e| ToolError::s(format!("Error: {e}"))) };
+    let fut = async {
+        child
+            .wait()
+            .await
+            .map_err(|e| ToolError::s(format!("Error: {e}")))
+    };
     match tokio::time::timeout(std::time::Duration::from_secs(120), fut).await {
         Err(_) => {
             if let Some(pid) = pid {
                 kill_group(pid);
             }
             std::fs::remove_dir_all(&target).ok();
-            Err(ToolError::s("Error: clone timed out after 120s (repo too large?)."))
+            Err(ToolError::s(
+                "Error: clone timed out after 120s (repo too large?).",
+            ))
         }
         Ok(Err(e)) => Err(e),
         Ok(Ok(status)) if !status.success() => {
             std::fs::remove_dir_all(&target).ok();
-            Err(ToolError::s("Error: git clone failed (private repo or bad URL?)."))
+            Err(ToolError::s(
+                "Error: git clone failed (private repo or bad URL?).",
+            ))
         }
         Ok(Ok(_)) => {
             let entries: Vec<String> = std::fs::read_dir(&target)
@@ -781,7 +969,12 @@ async fn clone_repo(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError
                         .collect()
                 })
                 .unwrap_or_default();
-            let shown = entries.iter().take(30).cloned().collect::<Vec<_>>().join(", ");
+            let shown = entries
+                .iter()
+                .take(30)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
             let _ = ctx;
             Ok(ToolOutput {
                 text: format!(

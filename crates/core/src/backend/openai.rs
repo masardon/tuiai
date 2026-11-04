@@ -59,7 +59,10 @@ impl OpenAi {
             };
             messages.push(entry);
         }
-        let model = req.model_override.clone().unwrap_or_else(|| self.model.clone());
+        let model = req
+            .model_override
+            .clone()
+            .unwrap_or_else(|| self.model.clone());
         let mut body = json!({
             "model": model,
             "messages": messages,
@@ -94,7 +97,10 @@ impl OpenAi {
     }
 
     fn make_request(&self, body: &Value) -> reqwest::RequestBuilder {
-        let mut rb = self.client.post(self.url("/v1/chat/completions")).json(body);
+        let mut rb = self
+            .client
+            .post(self.url("/v1/chat/completions"))
+            .json(body);
         if !self.api_key.is_empty() {
             rb = rb.bearer_auth(&self.api_key);
         }
@@ -151,10 +157,15 @@ impl OpenAi {
                         let _ = tx.send(Ok(StreamEvent::Text(content))).await;
                     }
                     if let Some(u) = v.get("usage") {
-                        let _ = tx.send(Ok(StreamEvent::Usage {
-                            input: u.get("prompt_tokens").and_then(|x| x.as_u64()).unwrap_or(0),
-                            output: u.get("completion_tokens").and_then(|x| x.as_u64()).unwrap_or(0),
-                        })).await;
+                        let _ = tx
+                            .send(Ok(StreamEvent::Usage {
+                                input: u.get("prompt_tokens").and_then(|x| x.as_u64()).unwrap_or(0),
+                                output: u
+                                    .get("completion_tokens")
+                                    .and_then(|x| x.as_u64())
+                                    .unwrap_or(0),
+                            }))
+                            .await;
                     }
                     let finish = v
                         .pointer("/choices/0/finish_reason")
@@ -164,7 +175,9 @@ impl OpenAi {
                     let _ = tx.send(Ok(StreamEvent::Finish(finish))).await;
                 }
                 Err(e) => {
-                    let _ = tx.send(Err(BError::transient(format!("read failed: {e}")))).await;
+                    let _ = tx
+                        .send(Err(BError::transient(format!("read failed: {e}"))))
+                        .await;
                 }
             }
         });
@@ -181,11 +194,17 @@ impl OpenAi {
             &["reasoning_effort"],
         )
         .await?;
-        let v: Value = resp.json().await.map_err(|e| BError::transient(e.to_string()))?;
+        let v: Value = resp
+            .json()
+            .await
+            .map_err(|e| BError::transient(e.to_string()))?;
         if let Some(err) = v.get("error") {
             return Err(BError::msg(err.to_string()));
         }
-        Ok(v.pointer("/choices/0/message/content").and_then(|c| c.as_str()).unwrap_or("").to_string())
+        Ok(v.pointer("/choices/0/message/content")
+            .and_then(|c| c.as_str())
+            .unwrap_or("")
+            .to_string())
     }
 
     pub async fn list_models(&self) -> Vec<String> {
@@ -194,21 +213,19 @@ impl OpenAi {
             rb = rb.bearer_auth(&self.api_key);
         }
         match rb.timeout(Duration::from_secs(8)).send().await {
-            Ok(resp) if resp.status().is_success() => {
-                match resp.json::<Value>().await {
-                    Ok(v) => v
-                        .get("data")
-                        .and_then(|d| d.as_array())
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|m| m.get("id").and_then(|i| i.as_str()))
-                                .map(String::from)
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    Err(_) => vec![],
-                }
-            }
+            Ok(resp) if resp.status().is_success() => match resp.json::<Value>().await {
+                Ok(v) => v
+                    .get("data")
+                    .and_then(|d| d.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|m| m.get("id").and_then(|i| i.as_str()))
+                            .map(String::from)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                Err(_) => vec![],
+            },
             _ => vec![],
         }
     }
@@ -223,7 +240,11 @@ pub fn map_finish(r: &str) -> FinishReason {
     }
 }
 
-async fn pump_openai(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamEvent, BError>>, idle: Duration) -> Result<(), BError> {
+async fn pump_openai(
+    resp: reqwest::Response,
+    tx: mpsc::Sender<Result<StreamEvent, BError>>,
+    idle: Duration,
+) -> Result<(), BError> {
     let mut lb = LineBuffer::default();
     let mut stream = resp.bytes_stream();
     let mut saw_content = false;
@@ -232,7 +253,10 @@ async fn pump_openai(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamEven
         let chunk = tokio::time::timeout(idle, stream.next()).await;
         let chunk = match chunk {
             Err(_) => {
-                return Err(BError::transient(format!("stream idle for more than {:?} (stream_idle_timeout)", idle)));
+                return Err(BError::transient(format!(
+                    "stream idle for more than {:?} (stream_idle_timeout)",
+                    idle
+                )));
             }
             Ok(c) => c,
         };
@@ -249,23 +273,36 @@ async fn pump_openai(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamEven
             if data.trim() == "[DONE]" {
                 return finish_stream(&tx, saw_content, pending_finish).await;
             }
-            let Ok(evt) = serde_json::from_str::<Value>(data) else { continue };
+            let Ok(evt) = serde_json::from_str::<Value>(data) else {
+                continue;
+            };
             if let Some(err) = evt.get("error") {
                 let msg = err
                     .get("message")
                     .and_then(|m| m.as_str())
                     .unwrap_or(&err.to_string())
                     .to_string();
-                return Err(BError { message: format!("backend error: {msg}"), transient: false, retry_after: None });
+                return Err(BError {
+                    message: format!("backend error: {msg}"),
+                    transient: false,
+                    retry_after: None,
+                });
             }
             if let Some(u) = evt.get("usage").filter(|u| !u.is_null()) {
-                let _ = tx.send(Ok(StreamEvent::Usage {
-                    input: u.get("prompt_tokens").and_then(|x| x.as_u64()).unwrap_or(0),
-                    output: u.get("completion_tokens").and_then(|x| x.as_u64()).unwrap_or(0),
-                })).await;
+                let _ = tx
+                    .send(Ok(StreamEvent::Usage {
+                        input: u.get("prompt_tokens").and_then(|x| x.as_u64()).unwrap_or(0),
+                        output: u
+                            .get("completion_tokens")
+                            .and_then(|x| x.as_u64())
+                            .unwrap_or(0),
+                    }))
+                    .await;
             }
             let choices = evt.get("choices").and_then(|c| c.as_array());
-            let Some(choice) = choices.and_then(|c| c.first()) else { continue };
+            let Some(choice) = choices.and_then(|c| c.first()) else {
+                continue;
+            };
             let delta = choice.get("delta").cloned().unwrap_or(Value::Null);
             if let Some(text) = delta.get("content").and_then(|c| c.as_str()) {
                 if !text.is_empty() {
@@ -291,15 +328,22 @@ async fn pump_openai(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamEven
                     let name = func.get("name").and_then(|n| n.as_str()).unwrap_or("");
                     if !id.is_empty() || !name.is_empty() {
                         saw_content = true;
-                        let _ = tx.send(Ok(StreamEvent::ToolCallStart {
-                            index,
-                            id: id.to_string(),
-                            name: name.to_string(),
-                        })).await;
+                        let _ = tx
+                            .send(Ok(StreamEvent::ToolCallStart {
+                                index,
+                                id: id.to_string(),
+                                name: name.to_string(),
+                            }))
+                            .await;
                     }
                     if let Some(args) = func.get("arguments").and_then(|a| a.as_str()) {
                         if !args.is_empty() {
-                            let _ = tx.send(Ok(StreamEvent::ToolCallDelta { index, json: args.to_string() })).await;
+                            let _ = tx
+                                .send(Ok(StreamEvent::ToolCallDelta {
+                                    index,
+                                    json: args.to_string(),
+                                }))
+                                .await;
                         }
                     }
                 }
@@ -318,9 +362,15 @@ async fn finish_stream(
     pending: Option<FinishReason>,
 ) -> Result<(), BError> {
     if saw_content {
-        let _ = tx.send(Ok(StreamEvent::Finish(pending.unwrap_or(FinishReason::Stop)))).await;
+        let _ = tx
+            .send(Ok(StreamEvent::Finish(
+                pending.unwrap_or(FinishReason::Stop),
+            )))
+            .await;
         Ok(())
     } else {
-        Err(BError::transient("empty response from backend (no content before stream end)"))
+        Err(BError::transient(
+            "empty response from backend (no content before stream end)",
+        ))
     }
 }

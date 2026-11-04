@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use tuiai_core::config::skills_dir;
 
+#[allow(dead_code)]
 pub struct Skill {
     pub name: String,
     pub description: String,
@@ -46,7 +47,9 @@ pub fn skill_path(name: &str) -> Option<PathBuf> {
 
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         && !name.starts_with('-')
         && !name.ends_with('-')
 }
@@ -55,7 +58,11 @@ pub fn load_skill(name: &str) -> Result<(String, String), String> {
     let path = skill_path(name).ok_or_else(|| "invalid or missing name".to_string())?;
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let (sname, _desc, _mode, body) = parse_skill(&text);
-    let sname = if sname.is_empty() { name.to_string() } else { sname };
+    let sname = if sname.is_empty() {
+        name.to_string()
+    } else {
+        sname
+    };
     Ok((sname, body))
 }
 
@@ -69,11 +76,18 @@ pub fn list_skills() -> Vec<Skill> {
                 if let Ok(text) = std::fs::read_to_string(&p) {
                     let (name, description, mode, body) = parse_skill(&text);
                     let name = if name.is_empty() {
-                        p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+                        p.file_stem()
+                            .map(|s| s.to_string_lossy().to_string())
+                            .unwrap_or_default()
                     } else {
                         name
                     };
-                    out.push(Skill { name, description, mode, body });
+                    out.push(Skill {
+                        name,
+                        description,
+                        mode,
+                        body,
+                    });
                 }
             }
         }
@@ -108,7 +122,8 @@ mod tests {
 
     #[test]
     fn parses_frontmatter() {
-        let md = "---\nname: review\ndescription: Review code\nmode: session\n---\nYou are a reviewer.";
+        let md =
+            "---\nname: review\ndescription: Review code\nmode: session\n---\nYou are a reviewer.";
         let (name, desc, mode, body) = parse_skill(md);
         assert_eq!(name, "review");
         assert_eq!(desc, "Review code");

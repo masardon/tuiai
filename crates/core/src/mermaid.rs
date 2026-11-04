@@ -76,7 +76,10 @@ pub async fn export_html(md: &str, out_path: &Path) -> Result<std::path::PathBuf
     }
     let mut html = String::from(HTML_HEAD);
     for (i, b) in blocks.iter().enumerate() {
-        let escaped = b.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        let escaped = b
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
         html.push_str(&format!(
             "<div class=\"diagram\"><div class=\"mermaid\" id=\"d{i}\">\n{escaped}\n</div><details><summary>source</summary><pre class=\"raw\">{escaped}</pre></details></div>\n"
         ));
@@ -127,6 +130,9 @@ mod tests {
 
     #[test]
     fn sha_works() {
-        assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
     }
 }

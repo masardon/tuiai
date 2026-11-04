@@ -1,0 +1,67 @@
+# Parity audit — TuiAi vs the lean plan
+
+Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (commonly-used core + RE/doc pipeline + 3 backend surfaces), NOT full termux-ai parity.
+
+## Delivered
+
+### Providers
+- [x] OpenAI-compatible (SSE streaming, tool-call accumulation by index, stream_options self-heal, reasoning_effort passthrough + strip-retry)
+- [x] Native Ollama `/api/chat` (NDJSON, per-model thinking detection via `/api/show`, `think:false`, `keep_alive`, usage from eval counters)
+- [x] Anthropic Messages API (SSE, extended thinking, tool_use blocks, tool_result blocks)
+- [x] One-layer retry with Retry-After (429 + 503), exponential backoff, transient classification
+- [x] Stream idle timeout; mid-stream error events surfaced (never silently swallowed — locked by tests)
+- [x] Empty-response guard (message_start-only / usage-only streams are transient errors — locked by tests)
+- [x] Usage accounting per model + per session; context-window registry + pricing table
+- [x] Model catalogs (Ollama /api/tags, OpenAI /v1/models, Anthropic /v1/models)
+- [x] Ollama server manager: start/stop/status/pull (PID file + /proc cmdline verification before kill — fixes the Python PID-reuse bug)
+
+### Tools & sandbox (12)
+- [x] read_file (paged, sensitive-path deny with .env-component semantics — no .environment-setup.md false positives)
+- [x] write_file (append, blank-out guard, cwd sandbox incl. dangling-symlink escape resolution — locked by tests)
+- [x] edit_file (exact-once / replace_all)
+- [x] list_files, search_files (regex + glob + context)
+- [x] run_command — Plan: no-shell allowlist executor (bare PATH-resolved names, canonicalized short flags, global output-flag deny, git read-only subcommands with fsmonitor disabled, sensitive paths blocked for cat-family) — locked by tests
+- [x] fetch_url — SSRF guard validating EVERY redirect hop, private/CGNAT/IPv4-in-IPv6/6to4/NAT64 ranges, github token only on api.github.com, ~500KB cap
+- [x] web_search (DDG HTML + Wikipedia API fallback)
+- [x] git tool (read actions any mode; stage/commit Build+confirm)
+- [x] clone_repo (https-only, shallow, temp dir, timeout + group kill)
+- [x] graphify (Mermaid dep graph + defs + routes + models for py/js/ts/tsx/jsx/go/rs/java/kt/sql)
+- [x] project_info
+
+### Agent loop
+- [x] BUILD/PLAN modes, batch confirmation (full args, default No, 'a' = per-TURN auto-approve — not process lifetime)
+- [x] Safe tools auto-run; mutations sequential after confirmation
+- [x] LoopGuard-lite: hard iteration cap, identical-batch repeat stop, 3-consecutive-failure stop, reflect-on-failure note
+- [x] Truncation coaching (finish_reason=length → split-the-write note)
+- [x] Deterministic auto-compaction at 80% of the model window (tool results → snippets, oldest messages dropped)
+- [x] Changed-files footer; usage logging per turn
+- [x] Untrusted-data framing rule in TOOL_RULES (prompt-injection mitigation)
+
+### Sessions
+- [x] SQLite + FTS5 (phrase-quoted MATCH, LIKE fallback), workspace-scoped (git-root anchor), auto-resume, named/tagged sessions, load/list/rename/delete, undo pair, VACUUM INTO backup (keeps last 5)
+
+### Surfaces
+- [x] TUI (ratatui): markdown+mermaid rendering, streaming transcript, tool steps, confirm modal (scrollable full args), model/sessions popups, help, status bar (BUILD/plan, backend:model, usage), input history, multi-line (Ctrl+J), mouse scroll, Ctrl+T, Ctrl+C cancel-then-exit
+- [x] CLI JSON-lines (`tuiai run -j`) with proper exit codes (Fatal/TurnEnd ok=false → 1)
+- [x] HTTP daemon (`tuiai serve`): SSE /chat + /confirm/{id} + /models + /sessions + /health, bearer-token auth (auto-generated)
+- [x] MCP stdio server (`tuiai mcp`): initialize, tools/list, tools/call, ping — plan-safe by default, TUIAI_MCP_BUILD=1 for writes
+
+### Skills & docs pipeline
+- [x] 40 bundled skills embedded at build time, `tuiai skills seed|list|show`, --skill flag, TUI session-skill injection
+- [x] Mermaid: TUI rendering + `tuiai mermaid <file>` offline HTML export (mermaid.js cached locally), TUI /mermaid on last reply
+
+### Ops
+- [x] `tuiai import` — config + skills + full history DB from termux-ai (schema-resilient; verified against a real 372-conversation install)
+- [x] `tuiai update` — GitHub Releases, SHA-256 verification, atomic swap with .bak
+- [x] install.sh (platform detection, checksum verify, PATH marker)
+- [x] CI (fmt + clippy -D warnings + tests) and release matrix (musl x64/arm64, android, macOS both)
+
+## Deliberately cut (per the lean decision)
+Office/PDF reading · weather tool · `test` tool (run_command covers it) · EN/ID chat gating · persistent checkpoints/auto-continue · done-claim guard/auto-verify/mutation ledger · gather-then-execute nudges · smart paste · folding/pager/process modes · model prefetch daemon · auto-router · TTS/share · pinning/prune · Bing parser · /expand.
+
+## Known gaps (candidates for later)
+- TUI transcript is rebuilt per TextDelta (fine for small replies; throttle if long docs feel slow)
+- MCP: no resources/prompts surfaces (tools only)
+- HTTP daemon: single in-flight conversation per request (stateless via the store — by design)
+- No cross-hop resolve pinning for DNS-rebinding (redirect validation covers the practical cases; documented)
+- Input editor: no cursor mid-line editing (append-only + backspace) — fine for v1

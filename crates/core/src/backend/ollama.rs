@@ -40,7 +40,14 @@ impl Ollama {
         let url = self.url("/api/show");
         let body = json!({"name": model});
         let thinking = async {
-            let resp = self.client.post(url).json(&body).timeout(Duration::from_secs(10)).send().await.ok()?;
+            let resp = self
+                .client
+                .post(url)
+                .json(&body)
+                .timeout(Duration::from_secs(10))
+                .send()
+                .await
+                .ok()?;
             let v: Value = resp.json().await.ok()?;
             let caps = v.get("capabilities").and_then(|c| c.as_array())?;
             let cap_think = caps.iter().any(|c| c.as_str() == Some("thinking"));
@@ -70,7 +77,8 @@ impl Ollama {
                         .tool_calls
                         .iter()
                         .map(|c| {
-                            let args = serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
+                            let args =
+                                serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
                             json!({"function": {"name": c.name, "arguments": args}})
                         })
                         .collect();
@@ -86,7 +94,10 @@ impl Ollama {
             };
             messages.push(entry);
         }
-        let model = req.model_override.clone().unwrap_or_else(|| self.model.clone());
+        let model = req
+            .model_override
+            .clone()
+            .unwrap_or_else(|| self.model.clone());
         let mut body = json!({
             "model": model,
             "messages": messages,
@@ -113,7 +124,11 @@ impl Ollama {
         if no_think {
             body["think"] = Value::Bool(false);
         }
-        if let Some(mt) = req.max_tokens.or(self.max_tokens).or(Some(self.global_max_tokens)) {
+        if let Some(mt) = req
+            .max_tokens
+            .or(self.max_tokens)
+            .or(Some(self.global_max_tokens))
+        {
             if mt > 0 {
                 body["options"] = json!({"temperature": req.temperature.unwrap_or(self.temperature), "num_predict": mt});
             }
@@ -122,7 +137,10 @@ impl Ollama {
     }
 
     pub async fn chat_stream(&self, req: ChatRequest) -> Result<EventRx, BError> {
-        let model = req.model_override.clone().unwrap_or_else(|| self.model.clone());
+        let model = req
+            .model_override
+            .clone()
+            .unwrap_or_else(|| self.model.clone());
         let no_think = self.no_think && self.is_thinking_model(&model).await;
         let body = self.build_body(&req, no_think);
         let resp = send_with_retry(
@@ -159,7 +177,13 @@ impl Ollama {
 
     pub async fn list_models(&self) -> Vec<String> {
         let url = self.url("/api/tags");
-        match self.client.get(url).timeout(Duration::from_secs(8)).send().await {
+        match self
+            .client
+            .get(url)
+            .timeout(Duration::from_secs(8))
+            .send()
+            .await
+        {
             Ok(resp) if resp.status().is_success() => match resp.json::<Value>().await {
                 Ok(v) => v
                     .get("models")
@@ -178,7 +202,11 @@ impl Ollama {
     }
 }
 
-async fn pump_ollama(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamEvent, BError>>, idle: Duration) -> Result<(), BError> {
+async fn pump_ollama(
+    resp: reqwest::Response,
+    tx: mpsc::Sender<Result<StreamEvent, BError>>,
+    idle: Duration,
+) -> Result<(), BError> {
     let mut lb = LineBuffer::default();
     let mut stream = resp.bytes_stream();
     let mut saw_content = false;
@@ -197,10 +225,16 @@ async fn pump_ollama(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamEven
             if line.trim().is_empty() {
                 continue;
             }
-            let Ok(evt) = serde_json::from_str::<Value>(&line) else { continue };
+            let Ok(evt) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
             if let Some(err) = evt.get("error") {
                 let msg = err.as_str().unwrap_or(&err.to_string()).to_string();
-                return Err(BError { message: format!("ollama error: {msg}"), transient: false, retry_after: None });
+                return Err(BError {
+                    message: format!("ollama error: {msg}"),
+                    transient: false,
+                    retry_after: None,
+                });
             }
             let msg = evt.get("message").cloned().unwrap_or(Value::Null);
             if let Some(text) = msg.get("content").and_then(|c| c.as_str()) {
@@ -217,7 +251,11 @@ async fn pump_ollama(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamEven
             if let Some(calls) = msg.get("tool_calls").and_then(|c| c.as_array()) {
                 for (i, call) in calls.iter().enumerate() {
                     let func = call.get("function").cloned().unwrap_or(Value::Null);
-                    let name = func.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+                    let name = func
+                        .get("name")
+                        .and_then(|n| n.as_str())
+                        .unwrap_or("")
+                        .to_string();
                     if name.is_empty() {
                         continue;
                     }
@@ -228,17 +266,34 @@ async fn pump_ollama(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamEven
                         Some(other) if !other.is_null() => other.to_string(),
                         _ => "{}".to_string(),
                     };
-                    let _ = tx.send(Ok(StreamEvent::ToolCallStart { index: i, id: id.clone(), name: name.clone() })).await;
-                    let _ = tx.send(Ok(StreamEvent::ToolCallDelta { index: i, json: args })).await;
+                    let _ = tx
+                        .send(Ok(StreamEvent::ToolCallStart {
+                            index: i,
+                            id: id.clone(),
+                            name: name.clone(),
+                        }))
+                        .await;
+                    let _ = tx
+                        .send(Ok(StreamEvent::ToolCallDelta {
+                            index: i,
+                            json: args,
+                        }))
+                        .await;
                 }
             }
             if evt.get("done").and_then(|d| d.as_bool()).unwrap_or(false) {
-                let input = evt.get("prompt_eval_count").and_then(|x| x.as_u64()).unwrap_or(0);
+                let input = evt
+                    .get("prompt_eval_count")
+                    .and_then(|x| x.as_u64())
+                    .unwrap_or(0);
                 let output = evt.get("eval_count").and_then(|x| x.as_u64()).unwrap_or(0);
                 if input > 0 || output > 0 {
                     let _ = tx.send(Ok(StreamEvent::Usage { input, output })).await;
                 }
-                let reason = evt.get("done_reason").and_then(|r| r.as_str()).unwrap_or("stop");
+                let reason = evt
+                    .get("done_reason")
+                    .and_then(|r| r.as_str())
+                    .unwrap_or("stop");
                 let finish = match reason {
                     "stop" | "end_turn" => FinishReason::Stop,
                     "length" => FinishReason::Length,
@@ -251,10 +306,16 @@ async fn pump_ollama(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamEven
         }
     }
     if saw_content {
-        let _ = tx.send(Ok(StreamEvent::Finish(FinishReason::Other("stream ended".into())))).await;
+        let _ = tx
+            .send(Ok(StreamEvent::Finish(FinishReason::Other(
+                "stream ended".into(),
+            ))))
+            .await;
         Ok(())
     } else {
-        Err(BError::transient("empty response from ollama (no content before stream end)"))
+        Err(BError::transient(
+            "empty response from ollama (no content before stream end)",
+        ))
     }
 }
 
@@ -264,7 +325,9 @@ pub struct OllamaMgr {
 
 impl Default for OllamaMgr {
     fn default() -> Self {
-        OllamaMgr { base_url: "http://localhost:11434".into() }
+        OllamaMgr {
+            base_url: "http://localhost:11434".into(),
+        }
     }
 }
 
@@ -294,7 +357,9 @@ impl OllamaMgr {
         {
             cmd.process_group(0);
         }
-        let child = cmd.spawn().map_err(|e| format!("failed to spawn `ollama serve`: {e} (is ollama installed?)"))?;
+        let child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to spawn `ollama serve`: {e} (is ollama installed?)"))?;
         let pid = child.id().unwrap_or(0);
         std::fs::write(pid_file(), pid.to_string()).ok();
         for _ in 0..30 {
@@ -303,12 +368,19 @@ impl OllamaMgr {
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        Err("started but /api/tags not reachable after 15s (check `ollama serve` in a shell)".into())
+        Err(
+            "started but /api/tags not reachable after 15s (check `ollama serve` in a shell)"
+                .into(),
+        )
     }
 
     pub async fn stop(&self) -> Result<String, String> {
-        let text = std::fs::read_to_string(pid_file()).map_err(|_| "no pid file — server not managed by tuiai".to_string())?;
-        let pid: i32 = text.trim().parse().map_err(|_| "corrupt pid file".to_string())?;
+        let text = std::fs::read_to_string(pid_file())
+            .map_err(|_| "no pid file — server not managed by tuiai".to_string())?;
+        let pid: i32 = text
+            .trim()
+            .parse()
+            .map_err(|_| "corrupt pid file".to_string())?;
         #[cfg(unix)]
         {
             let cmdline = std::fs::read_to_string(format!("/proc/{pid}/cmdline"))
@@ -316,7 +388,9 @@ impl OllamaMgr {
                 .unwrap_or_default();
             if !cmdline.contains("ollama") {
                 std::fs::remove_file(pid_file()).ok();
-                return Err(format!("pid {pid} is not ollama anymore ({cmdline:?}); refusing to kill"));
+                return Err(format!(
+                    "pid {pid} is not ollama anymore ({cmdline:?}); refusing to kill"
+                ));
             }
             unsafe {
                 let pgid = libc::getpgid(pid);
@@ -345,7 +419,11 @@ impl OllamaMgr {
         }
     }
 
-    pub async fn pull<F: Fn(String) + Send + 'static>(&self, model: &str, progress: F) -> Result<String, String> {
+    pub async fn pull<F: Fn(String) + Send + 'static>(
+        &self,
+        model: &str,
+        progress: F,
+    ) -> Result<String, String> {
         if !self.status().await {
             self.start().await?;
         }
@@ -367,13 +445,18 @@ impl OllamaMgr {
                 if line.trim().is_empty() {
                     continue;
                 }
-                let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+                let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
                 if let Some(err) = v.get("error").and_then(|e| e.as_str()) {
                     return Err(err.to_string());
                 }
                 if let Some(status) = v.get("status").and_then(|s| s.as_str()) {
                     last_status = status.to_string();
-                    let done_pct = match (v.get("completed").and_then(|c| c.as_u64()), v.get("total").and_then(|t| t.as_u64())) {
+                    let done_pct = match (
+                        v.get("completed").and_then(|c| c.as_u64()),
+                        v.get("total").and_then(|t| t.as_u64()),
+                    ) {
                         (Some(c), Some(t)) if t > 0 => format!(" ({}%)", c * 100 / t),
                         _ => String::new(),
                     };

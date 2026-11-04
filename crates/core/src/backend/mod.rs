@@ -1,8 +1,8 @@
-pub mod sse;
-pub mod openai;
-pub mod ollama;
 pub mod anthropic;
 pub mod catalog;
+pub mod ollama;
+pub mod openai;
+pub mod sse;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
@@ -35,16 +35,36 @@ pub struct ChatMessage {
 
 impl ChatMessage {
     pub fn system(content: impl Into<String>) -> Self {
-        ChatMessage { role: Role::System, content: content.into(), tool_calls: vec![], tool_call_id: None }
+        ChatMessage {
+            role: Role::System,
+            content: content.into(),
+            tool_calls: vec![],
+            tool_call_id: None,
+        }
     }
     pub fn user(content: impl Into<String>) -> Self {
-        ChatMessage { role: Role::User, content: content.into(), tool_calls: vec![], tool_call_id: None }
+        ChatMessage {
+            role: Role::User,
+            content: content.into(),
+            tool_calls: vec![],
+            tool_call_id: None,
+        }
     }
     pub fn assistant(content: impl Into<String>, tool_calls: Vec<ToolCallReq>) -> Self {
-        ChatMessage { role: Role::Assistant, content: content.into(), tool_calls, tool_call_id: None }
+        ChatMessage {
+            role: Role::Assistant,
+            content: content.into(),
+            tool_calls,
+            tool_call_id: None,
+        }
     }
     pub fn tool(tool_call_id: impl Into<String>, content: impl Into<String>) -> Self {
-        ChatMessage { role: Role::Tool, content: content.into(), tool_calls: vec![], tool_call_id: Some(tool_call_id.into()) }
+        ChatMessage {
+            role: Role::Tool,
+            content: content.into(),
+            tool_calls: vec![],
+            tool_call_id: Some(tool_call_id.into()),
+        }
     }
 }
 
@@ -55,19 +75,13 @@ pub struct ToolDef {
     pub parameters: serde_json::Value,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ChatRequest {
     pub messages: Vec<ChatMessage>,
     pub tools: Vec<ToolDef>,
     pub model_override: Option<String>,
     pub temperature: Option<f64>,
     pub max_tokens: Option<u64>,
-}
-
-impl Default for ChatRequest {
-    fn default() -> Self {
-        ChatRequest { messages: vec![], tools: vec![], model_override: None, temperature: None, max_tokens: None }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,9 +96,19 @@ pub enum FinishReason {
 pub enum StreamEvent {
     Text(String),
     Thinking(String),
-    ToolCallStart { index: usize, id: String, name: String },
-    ToolCallDelta { index: usize, json: String },
-    Usage { input: u64, output: u64 },
+    ToolCallStart {
+        index: usize,
+        id: String,
+        name: String,
+    },
+    ToolCallDelta {
+        index: usize,
+        json: String,
+    },
+    Usage {
+        input: u64,
+        output: u64,
+    },
     Finish(FinishReason),
 }
 
@@ -97,10 +121,18 @@ pub struct BError {
 
 impl BError {
     pub fn msg(m: impl Into<String>) -> Self {
-        BError { message: m.into(), transient: false, retry_after: None }
+        BError {
+            message: m.into(),
+            transient: false,
+            retry_after: None,
+        }
     }
     pub fn transient(m: impl Into<String>) -> Self {
-        BError { message: m.into(), transient: true, retry_after: None }
+        BError {
+            message: m.into(),
+            transient: true,
+            retry_after: None,
+        }
     }
 }
 
@@ -127,7 +159,10 @@ pub fn backoff_delay(base_ms: u64, attempt: u32, retry_after: Option<u64>) -> st
     if let Some(ra) = retry_after {
         return std::time::Duration::from_secs(ra.min(120));
     }
-    let ms = base_ms.saturating_mul(1u64.checked_shl(attempt.saturating_sub(1)).unwrap_or(u64::MAX >> 1));
+    let ms = base_ms.saturating_mul(
+        1u64.checked_shl(attempt.saturating_sub(1))
+            .unwrap_or(u64::MAX >> 1),
+    );
     std::time::Duration::from_millis(ms.min(30_000))
 }
 
@@ -246,8 +281,12 @@ impl Provider {
     pub fn is_local(&self) -> bool {
         match self {
             Provider::Ollama(_) => true,
-            Provider::OpenAi(p) => p.base_url.contains("localhost") || p.base_url.contains("127.0.0.1"),
-            Provider::Anthropic(p) => p.base_url.contains("localhost") || p.base_url.contains("127.0.0.1"),
+            Provider::OpenAi(p) => {
+                p.base_url.contains("localhost") || p.base_url.contains("127.0.0.1")
+            }
+            Provider::Anthropic(p) => {
+                p.base_url.contains("localhost") || p.base_url.contains("127.0.0.1")
+            }
         }
     }
 
@@ -273,7 +312,11 @@ where
             Ok(resp) if resp.status().is_success() => return Ok(resp),
             Ok(resp) => {
                 let status = resp.status().as_u16();
-                let ra = parse_retry_after(resp.headers().get("retry-after").and_then(|v| v.to_str().ok()));
+                let ra = parse_retry_after(
+                    resp.headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok()),
+                );
                 let text = resp.text().await.unwrap_or_default();
                 if status == 400 {
                     let mut healed = false;

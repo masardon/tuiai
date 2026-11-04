@@ -57,11 +57,16 @@ pub fn new_id() -> String {
 }
 
 pub fn epoch_ms() -> u128 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
 }
 
 pub fn is_termux() -> bool {
-    std::env::var("PREFIX").map(|p| p.contains("com.termux")).unwrap_or(false)
+    std::env::var("PREFIX")
+        .map(|p| p.contains("com.termux"))
+        .unwrap_or(false)
 }
 
 pub fn sanitize_filename(s: &str) -> String {

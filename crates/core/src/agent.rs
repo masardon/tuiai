@@ -7,7 +7,9 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use crate::backend::{ChatMessage, ChatRequest, FinishReason, Provider, Role, StreamEvent, ToolCallReq, BError};
+use crate::backend::{
+    BError, ChatMessage, ChatRequest, FinishReason, Provider, Role, StreamEvent, ToolCallReq,
+};
 use crate::config::Config;
 use crate::protocol::{AgentEvent, ConfirmCall, ConfirmDecision, Level};
 use crate::store::Store;
@@ -78,16 +80,24 @@ impl Agent {
         let ws = self.workspace_str();
         if let Some(tag) = tag {
             if let Some(conv) = self.store.conv_by_tag(tag, &ws) {
-                let note = format!("[Resumed #{}: \"{}\" — {} messages]", tag, conv.title, conv.msg_count);
+                let note = format!(
+                    "[Resumed #{}: \"{}\" — {} messages]",
+                    tag, conv.title, conv.msg_count
+                );
                 self.load_conv(&conv.id);
                 return Some(note);
             }
-            let id = self.store.create_conv(tag, &ws, &self.provider.model(), Some(tag));
+            let id = self
+                .store
+                .create_conv(tag, &ws, &self.provider.model(), Some(tag));
             self.conv_id = Some(id);
             return Some(format!("[New session #{}]", tag));
         }
         if let Some(conv) = self.store.last_conv_in_workspace(&ws) {
-            let note = format!("[Resumed: \"{}\" — {} messages]", conv.title, conv.msg_count);
+            let note = format!(
+                "[Resumed: \"{}\" — {} messages]",
+                conv.title, conv.msg_count
+            );
             self.load_conv(&conv.id);
             return Some(note);
         }
@@ -96,7 +106,9 @@ impl Agent {
 
     pub fn new_session(&mut self, tag: Option<&str>, title: &str) {
         let ws = self.workspace_str();
-        let id = self.store.create_conv(title, &ws, &self.provider.model(), tag);
+        let id = self
+            .store
+            .create_conv(title, &ws, &self.provider.model(), tag);
         self.conv_id = Some(id);
         self.messages.clear();
         self.auto_approve_turn = false;
@@ -124,7 +136,10 @@ impl Agent {
         msgs.iter()
             .map(|m| {
                 crate::util::est_tok(&m.content)
-                    + m.tool_calls.iter().map(|c| crate::util::est_tok(&c.arguments) + 20).sum::<u64>()
+                    + m.tool_calls
+                        .iter()
+                        .map(|c| crate::util::est_tok(&c.arguments) + 20)
+                        .sum::<u64>()
             })
             .sum()
     }
@@ -138,7 +153,9 @@ impl Agent {
             let ctx = ws.join("CONTEXT.md");
             if let Ok(text) = std::fs::read_to_string(&ctx) {
                 let bounded: String = text.chars().take(12_000).collect();
-                sys.push_str(&format!("\n\n# Project context (CONTEXT.md — keep current)\n{bounded}"));
+                sys.push_str(&format!(
+                    "\n\n# Project context (CONTEXT.md — keep current)\n{bounded}"
+                ));
             }
         }
         vec![ChatMessage::system(sys)]
@@ -160,11 +177,15 @@ impl Agent {
             if !expanded.is_file() {
                 continue;
             }
-            let Ok(meta) = std::fs::metadata(&expanded) else { continue };
+            let Ok(meta) = std::fs::metadata(&expanded) else {
+                continue;
+            };
             if meta.len() > 1_000_000 {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&expanded) else { continue };
+            let Ok(text) = std::fs::read_to_string(&expanded) else {
+                continue;
+            };
             if text.contains('\0') {
                 continue;
             }
@@ -173,7 +194,9 @@ impl Agent {
                 level: Level::Info,
                 message: format!("@attached {path} ({} chars)", bounded.len()),
             });
-            out.push_str(&format!("\n\n--- Attached file: {path} ---\n{bounded}\n--- end ---"));
+            out.push_str(&format!(
+                "\n\n--- Attached file: {path} ---\n{bounded}\n--- end ---"
+            ));
         }
         out
     }
@@ -216,14 +239,21 @@ impl Agent {
 
         loop {
             if self.stop.load(Ordering::Relaxed) {
-                let _ = ev.send(AgentEvent::Notice { level: Level::Warn, message: "turn cancelled".into() }).await;
+                let _ = ev
+                    .send(AgentEvent::Notice {
+                        level: Level::Warn,
+                        message: "turn cancelled".into(),
+                    })
+                    .await;
                 break;
             }
             if iterations >= self.cfg.max_iterations {
-                let _ = ev.send(AgentEvent::Notice {
-                    level: Level::Warn,
-                    message: format!("iteration limit reached ({})", self.cfg.max_iterations),
-                }).await;
+                let _ = ev
+                    .send(AgentEvent::Notice {
+                        level: Level::Warn,
+                        message: format!("iteration limit reached ({})", self.cfg.max_iterations),
+                    })
+                    .await;
                 break;
             }
             if self.cfg.auto_compact && Self::est_messages(&self.messages) > compact_budget {
@@ -231,7 +261,12 @@ impl Agent {
             }
 
             let mut request_messages = self.system_messages();
-            request_messages.extend(self.messages.iter().filter(|m| m.role != Role::System).cloned());
+            request_messages.extend(
+                self.messages
+                    .iter()
+                    .filter(|m| m.role != Role::System)
+                    .cloned(),
+            );
             let req = ChatRequest {
                 messages: request_messages,
                 tools: tool_defs.clone(),
@@ -240,34 +275,43 @@ impl Agent {
                 max_tokens: None,
             };
 
-            let (text_out, calls, usage, finish) = match Self::stream_once(&self.provider, req, &ev, &self.stop).await {
-                Ok(v) => v,
-                Err(e) => {
-                    let _ = ev.send(AgentEvent::Fatal { message: e.message }).await;
-                    turn_ok = false;
-                    break;
-                }
-            };
+            let (text_out, calls, usage, finish) =
+                match Self::stream_once(&self.provider, req, &ev, &self.stop).await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        let _ = ev.send(AgentEvent::Fatal { message: e.message }).await;
+                        turn_ok = false;
+                        break;
+                    }
+                };
             if let Some((input, output)) = usage {
                 self.totals = (self.totals.0 + input, self.totals.1 + output);
-                self.store.log_usage(&self.provider.model(), input, output, Some(&conv_id));
-                let _ = ev.send(AgentEvent::Usage {
-                    input_tokens: input,
-                    output_tokens: output,
-                    model: self.provider.model(),
-                }).await;
+                self.store
+                    .log_usage(&self.provider.model(), input, output, Some(&conv_id));
+                let _ = ev
+                    .send(AgentEvent::Usage {
+                        input_tokens: input,
+                        output_tokens: output,
+                        model: self.provider.model(),
+                    })
+                    .await;
             }
 
             let norm_calls: Vec<ToolCallReq> = calls
                 .into_iter()
                 .map(|c| ToolCallReq {
-                    id: if c.id.is_empty() { format!("call_{}", c.index) } else { c.id },
+                    id: if c.id.is_empty() {
+                        format!("call_{}", c.index)
+                    } else {
+                        c.id
+                    },
                     name: c.name,
                     arguments: c.json,
                 })
                 .collect();
 
-            let wants_tools = matches!(finish, Some(FinishReason::ToolUse)) && !norm_calls.is_empty();
+            let wants_tools =
+                matches!(finish, Some(FinishReason::ToolUse)) && !norm_calls.is_empty();
             let truncated = matches!(finish, Some(FinishReason::Length));
 
             if !wants_tools {
@@ -276,17 +320,22 @@ impl Agent {
             }
 
             iterations += 1;
-            let outcome = self.execute_batch(&ctx, &norm_calls, &text_out, &ev, confirm_rx.as_mut()).await;
+            let outcome = self
+                .execute_batch(&ctx, &norm_calls, &text_out, &ev, confirm_rx.as_mut())
+                .await;
             match outcome {
                 BatchOutcome::Executed { changed } => {
                     changed_files.extend(changed);
                     if self.last_round_failed {
                         fail_rounds += 1;
                         if fail_rounds >= 3 {
-                            let _ = ev.send(AgentEvent::Notice {
-                                level: Level::Error,
-                                message: "3 consecutive all-failed tool rounds — stopping.".into(),
-                            }).await;
+                            let _ = ev
+                                .send(AgentEvent::Notice {
+                                    level: Level::Error,
+                                    message: "3 consecutive all-failed tool rounds — stopping."
+                                        .into(),
+                                })
+                                .await;
                             turn_ok = false;
                             break;
                         }
@@ -302,10 +351,15 @@ impl Agent {
                     if prev_sig == Some(sig) {
                         repeats += 1;
                         if repeats >= self.cfg.repeat_limit {
-                            let _ = ev.send(AgentEvent::Notice {
-                                level: Level::Warn,
-                                message: format!("stopping: identical tool batch repeated {} times.", self.cfg.repeat_limit),
-                            }).await;
+                            let _ = ev
+                                .send(AgentEvent::Notice {
+                                    level: Level::Warn,
+                                    message: format!(
+                                        "stopping: identical tool batch repeated {} times.",
+                                        self.cfg.repeat_limit
+                                    ),
+                                })
+                                .await;
                             turn_ok = false;
                             break;
                         }
@@ -324,22 +378,36 @@ impl Agent {
                 self.messages.push(ChatMessage::system(
                     "Your output was cut off by the token limit. Continue in SMALLER pieces: use write_file with append=true for the next section instead of one giant call. Do not repeat what you already wrote.",
                 ));
-                let _ = ev.send(AgentEvent::Notice {
-                    level: Level::Warn,
-                    message: "output hit the token limit — asking the model to split the write".into(),
-                }).await;
+                let _ = ev
+                    .send(AgentEvent::Notice {
+                        level: Level::Warn,
+                        message: "output hit the token limit — asking the model to split the write"
+                            .into(),
+                    })
+                    .await;
             }
         }
 
         if !final_reply.trim().is_empty() {
-            self.messages.push(ChatMessage::assistant(final_reply.clone(), vec![]));
-            self.store.append_msg(&conv_id, "assistant", &final_reply, None);
+            self.messages
+                .push(ChatMessage::assistant(final_reply.clone(), vec![]));
+            self.store
+                .append_msg(&conv_id, "assistant", &final_reply, None);
         }
         if !changed_files.is_empty() {
             changed_files.dedup();
-            let _ = ev.send(AgentEvent::Changed { files: changed_files }).await;
+            let _ = ev
+                .send(AgentEvent::Changed {
+                    files: changed_files,
+                })
+                .await;
         }
-        let _ = ev.send(AgentEvent::TurnEnd { ok: turn_ok, reply: final_reply }).await;
+        let _ = ev
+            .send(AgentEvent::TurnEnd {
+                ok: turn_ok,
+                reply: final_reply,
+            })
+            .await;
         Ok(())
     }
 
@@ -348,7 +416,15 @@ impl Agent {
         req: ChatRequest,
         ev: &mpsc::Sender<AgentEvent>,
         stop: &Arc<AtomicBool>,
-    ) -> Result<(String, Vec<AccCall>, Option<(u64, u64)>, Option<FinishReason>), BError> {
+    ) -> Result<
+        (
+            String,
+            Vec<AccCall>,
+            Option<(u64, u64)>,
+            Option<FinishReason>,
+        ),
+        BError,
+    > {
         let mut rx = provider.chat_stream(req).await?;
         let mut text = String::new();
         let mut calls: Vec<AccCall> = vec![];
@@ -375,14 +451,24 @@ impl Agent {
                             existing.name = name;
                         }
                     } else {
-                        calls.push(AccCall { index, id, name, json: String::new() });
+                        calls.push(AccCall {
+                            index,
+                            id,
+                            name,
+                            json: String::new(),
+                        });
                     }
                 }
                 Ok(StreamEvent::ToolCallDelta { index, json }) => {
                     if let Some(existing) = calls.iter_mut().find(|c| c.index == index) {
                         existing.json.push_str(&json);
                     } else {
-                        calls.push(AccCall { index, id: String::new(), name: String::new(), json });
+                        calls.push(AccCall {
+                            index,
+                            id: String::new(),
+                            name: String::new(),
+                            json,
+                        });
                     }
                 }
                 Ok(StreamEvent::Usage { input, output }) => {
@@ -406,7 +492,7 @@ impl Agent {
         calls: &[ToolCallReq],
         assistant_text: &str,
         ev: &mpsc::Sender<AgentEvent>,
-        mut confirm_rx: Option<&mut mpsc::Receiver<ConfirmDecision>>,
+        confirm_rx: Option<&mut mpsc::Receiver<ConfirmDecision>>,
     ) -> BatchOutcome {
         for (i, c) in calls.iter().enumerate() {
             let _ = ev.try_send(AgentEvent::ToolStart {
@@ -441,10 +527,15 @@ impl Agent {
                 .collect();
             self.confirm_seq += 1;
             let confirm_id = self.confirm_seq;
-            let _ = ev.send(AgentEvent::ConfirmRequired { id: confirm_id, calls: confirm_calls }).await;
+            let _ = ev
+                .send(AgentEvent::ConfirmRequired {
+                    id: confirm_id,
+                    calls: confirm_calls,
+                })
+                .await;
             let mut approved = self.auto_approve_turn;
             if !approved {
-                if let Some(rx) = confirm_rx.as_deref_mut() {
+                if let Some(rx) = confirm_rx {
                     while let Some(decision) = rx.recv().await {
                         if decision.id != confirm_id {
                             continue;
@@ -457,6 +548,7 @@ impl Agent {
                     }
                 }
             }
+            let _ = approved;
             if approved {
                 for c in &need_confirm {
                     let args = serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
@@ -468,18 +560,29 @@ impl Agent {
                 }
             } else {
                 for c in &need_confirm {
-                    results.push((c.clone(), false, "[declined by user — not executed]".into(), None));
+                    results.push((
+                        c.clone(),
+                        false,
+                        "[declined by user — not executed]".into(),
+                        None,
+                    ));
                 }
             }
         }
         let mut ordered: Vec<(ToolCallReq, bool, String, Option<String>)> = vec![];
         for c in calls {
-            if let Some(pos) = results.iter().position(|r| r.0.id == c.id && r.0.name == c.name) {
+            if let Some(pos) = results
+                .iter()
+                .position(|r| r.0.id == c.id && r.0.name == c.name)
+            {
                 ordered.push(results.remove(pos));
             }
         }
         let executed_any = !ordered.is_empty();
-        self.messages.push(ChatMessage::assistant(assistant_text.to_string(), calls.to_vec()));
+        self.messages.push(ChatMessage::assistant(
+            assistant_text.to_string(),
+            calls.to_vec(),
+        ));
         let mut any_failed = false;
         let mut all_failed = executed_any;
         let mut changed = vec![];
@@ -511,9 +614,12 @@ impl Agent {
         }
         self.last_round_failed = all_failed;
         if any_failed {
-            let first_fail = ordered.iter().find(|r| !r.1).map(|r| (r.0.name.clone(), r.2.clone()));
+            let first_fail = ordered
+                .iter()
+                .find(|r| !r.1)
+                .map(|r| (r.0.name.clone(), r.2.clone()));
             if let Some((name, msg)) = first_fail {
-                self.messages.push(ChatMessage::system(&format!(
+                self.messages.push(ChatMessage::system(format!(
                     "Tool '{name}' FAILED or was BLOCKED: {}. Do not retry it as-is — state what you will do differently, then do that.",
                     crate::util::truncate(&msg, 300)
                 )));
@@ -540,7 +646,8 @@ impl Agent {
         }
         let _ = ev.try_send(AgentEvent::Notice {
             level: Level::Info,
-            message: "context compacted (old tool results → snippets, oldest messages dropped)".into(),
+            message: "context compacted (old tool results → snippets, oldest messages dropped)"
+                .into(),
         });
     }
 

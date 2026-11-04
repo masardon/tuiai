@@ -6,7 +6,9 @@ use serde_json::{json, Value};
 use super::ToolError;
 
 pub fn allow_private() -> bool {
-    std::env::var("TUIAI_FETCH_ALLOW_PRIVATE").map(|v| v == "1").unwrap_or(false)
+    std::env::var("TUIAI_FETCH_ALLOW_PRIVATE")
+        .map(|v| v == "1")
+        .unwrap_or(false)
 }
 
 pub fn ip_private(ip: &IpAddr) -> bool {
@@ -32,7 +34,10 @@ pub fn ip_private(ip: &IpAddr) -> bool {
                     return ip_private(&IpAddr::V4(v4));
                 }
             }
-            v6.is_loopback() || v6.is_unicast_link_local() || v6.is_unspecified() || v6.is_multicast()
+            v6.is_loopback()
+                || v6.is_unicast_link_local()
+                || v6.is_unspecified()
+                || v6.is_multicast()
         }
     }
 }
@@ -86,9 +91,12 @@ impl SafeClient {
         Ok(())
     }
 
-    async fn get_with_hops(&self, url: &str) -> Result<(reqwest::Url, reqwest::Response), ToolError> {
-        let mut current = reqwest::Url::parse(url)
-            .map_err(|e| ToolError::s(format!("Error: bad URL: {e}")))?;
+    async fn get_with_hops(
+        &self,
+        url: &str,
+    ) -> Result<(reqwest::Url, reqwest::Response), ToolError> {
+        let mut current =
+            reqwest::Url::parse(url).map_err(|e| ToolError::s(format!("Error: bad URL: {e}")))?;
         let mut auth: Option<String> = None;
         if current.host_str() == Some("api.github.com") {
             auth = std::env::var("GITHUB_TOKEN")
@@ -104,8 +112,14 @@ impl SafeClient {
                     rb = rb.header(reqwest::header::AUTHORIZATION, tok.clone());
                 }
             }
-            rb = rb.header(reqwest::header::USER_AGENT, "TuiAi/0.1 (+https://github.com/kabarbaik-xyz/tuiai)");
-            let resp = rb.send().await.map_err(|e| ToolError::s(format!("Error: fetch failed: {e}")))?;
+            rb = rb.header(
+                reqwest::header::USER_AGENT,
+                "TuiAi/0.1 (+https://github.com/kabarbaik-xyz/tuiai)",
+            );
+            let resp = rb
+                .send()
+                .await
+                .map_err(|e| ToolError::s(format!("Error: fetch failed: {e}")))?;
             let status = resp.status();
             if status.is_redirection() {
                 let loc = resp
@@ -113,7 +127,9 @@ impl SafeClient {
                     .get("location")
                     .and_then(|v| v.to_str().ok())
                     .ok_or_else(|| ToolError::s("Error: redirect without Location header."))?;
-                current = current.join(loc).map_err(|e| ToolError::s(format!("Error: bad redirect: {e}")))?;
+                current = current
+                    .join(loc)
+                    .map_err(|e| ToolError::s(format!("Error: bad redirect: {e}")))?;
                 continue;
             }
             if !status.is_success() {
@@ -185,7 +201,8 @@ fn unescape(s: &str) -> String {
 
 fn html_to_text(html: &str) -> String {
     let re_script = regex::Regex::new("(?is)<(script|style)[^>]*>.*?</(script|style)>").unwrap();
-    let re_block = regex::Regex::new(r"(?i)</?(p|div|br|tr|li|h[1-6]|section|article)[^>]*>").unwrap();
+    let re_block =
+        regex::Regex::new(r"(?i)</?(p|div|br|tr|li|h[1-6]|section|article)[^>]*>").unwrap();
     let cleaned = re_script.replace_all(html, " ");
     let spaced = re_block.replace_all(&cleaned, "\n");
     let text = strip_tags(&spaced);
@@ -249,8 +266,13 @@ struct SearchHit {
 }
 
 fn parse_ddg(html: &str) -> Vec<SearchHit> {
-    let re_link = regex::Regex::new(r#"(?is)<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>(.*?)</a>"#).unwrap();
-    let re_snip = regex::Regex::new(r#"(?is)<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>"#).unwrap();
+    let re_link = regex::Regex::new(
+        r#"(?is)<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>(.*?)</a>"#,
+    )
+    .unwrap();
+    let re_snip =
+        regex::Regex::new(r#"(?is)<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>"#)
+            .unwrap();
     let re_tag = regex::Regex::new(r"(?s)<[^>]+>").unwrap();
     let mut hits = vec![];
     for (i, cap) in re_link.captures_iter(html).enumerate() {
@@ -268,7 +290,11 @@ fn parse_ddg(html: &str) -> Vec<SearchHit> {
             .map(|s| re_tag.replace_all(&s[1], "").to_string())
             .unwrap_or_default();
         if !title.is_empty() && !decoded.is_empty() {
-            hits.push(SearchHit { title, url: decoded, snippet });
+            hits.push(SearchHit {
+                title,
+                url: decoded,
+                snippet,
+            });
         }
         if hits.len() >= 8 {
             break;
@@ -320,7 +346,9 @@ fn urlencode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -348,10 +376,14 @@ async fn search_wikipedia(query: &str) -> Vec<SearchHit> {
                     arr.iter()
                         .filter_map(|item| {
                             let title = item.get("title").and_then(|t| t.as_str())?;
-                            let snippet = item.get("snippet").and_then(|s| s.as_str()).unwrap_or("");
+                            let snippet =
+                                item.get("snippet").and_then(|s| s.as_str()).unwrap_or("");
                             Some(SearchHit {
                                 title: title.to_string(),
-                                url: format!("https://en.wikipedia.org/wiki/{}", urlencode(&title.replace(' ', "_"))),
+                                url: format!(
+                                    "https://en.wikipedia.org/wiki/{}",
+                                    urlencode(&title.replace(' ', "_"))
+                                ),
                                 snippet: re_tag.replace_all(snippet, "").to_string(),
                             })
                         })
@@ -374,7 +406,13 @@ pub async fn web_search(query: &str) -> Result<String, ToolError> {
     }
     let mut out = format!("Web results for '{query}':\n\n");
     for (i, h) in hits.iter().take(8).enumerate() {
-        out.push_str(&format!("{}. {}\n   {}\n   {}\n\n", i + 1, h.title, h.url, h.snippet.trim()));
+        out.push_str(&format!(
+            "{}. {}\n   {}\n   {}\n\n",
+            i + 1,
+            h.title,
+            h.url,
+            h.snippet.trim()
+        ));
     }
     Ok(out)
 }
@@ -382,11 +420,19 @@ pub async fn web_search(query: &str) -> Result<String, ToolError> {
 pub async fn weather(lat: Option<f64>, lon: Option<f64>) -> Result<String, ToolError> {
     let (lat, lon) = match (lat, lon) {
         (Some(a), Some(b)) => (a, b),
-        _ => return Err(ToolError::s("Error: weather requires latitude and longitude.")),
+        _ => {
+            return Err(ToolError::s(
+                "Error: weather requires latitude and longitude.",
+            ))
+        }
     };
     let url = format!("https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,weather_code&forecast_days=1");
     let client = reqwest::Client::new();
-    let resp = client.get(&url).timeout(Duration::from_secs(10)).send().await;
+    let resp = client
+        .get(&url)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await;
     match resp {
         Ok(r) if r.status().is_success() => match r.json::<Value>().await {
             Ok(v) => Ok(serde_json::to_string_pretty(&v).unwrap_or(json!({}).to_string())),

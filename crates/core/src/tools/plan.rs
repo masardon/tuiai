@@ -6,22 +6,38 @@ use super::ToolError;
 pub type CmdResult = Result<String, ToolError>;
 
 const PLAN_ALLOWED: &[&str] = &[
-    "ls", "cat", "head", "tail", "grep", "find", "wc", "sort", "uniq", "cut", "file", "stat",
-    "du", "df", "diff", "echo", "pwd", "which", "printenv", "tree", "ps", "uname", "date", "git",
+    "ls", "cat", "head", "tail", "grep", "find", "wc", "sort", "uniq", "cut", "file", "stat", "du",
+    "df", "diff", "echo", "pwd", "which", "printenv", "tree", "ps", "uname", "date", "git",
 ];
 
 const GIT_RO: &[&str] = &[
-    "status", "diff", "log", "show", "branch", "tag", "remote", "blame", "shortlog", "describe",
-    "rev-list", "rev-parse", "ls-files", "grep",
+    "status",
+    "diff",
+    "log",
+    "show",
+    "branch",
+    "tag",
+    "remote",
+    "blame",
+    "shortlog",
+    "describe",
+    "rev-list",
+    "rev-parse",
+    "ls-files",
+    "grep",
 ];
 
-const METACHARS: &[char] = &['>', '<', '&', ';', '$', '`', '\\', '{', '}', '(', ')', '\n', '\r'];
+const METACHARS: &[char] = &[
+    '>', '<', '&', ';', '$', '`', '\\', '{', '}', '(', ')', '\n', '\r',
+];
 
 fn cmd_blocked_flags(cmd: &str) -> &'static [&'static str] {
     match cmd {
         "sort" => &["-o", "--output"],
         "date" => &["-s", "--set"],
-        "find" => &["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprintf", "-fls"],
+        "find" => &[
+            "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprintf", "-fls",
+        ],
         "git" => &["-c", "--output"],
         _ => &[],
     }
@@ -33,7 +49,16 @@ fn output_writing_arg(arg: &str) -> bool {
 
 pub fn is_sensitive_path(path: &str) -> bool {
     let filename = path.rsplit('/').next().unwrap_or(path);
-    for s in [".ssh/", ".aws/", ".git/credentials", ".netrc", ".gnupg/", "tuiai/config.json", "termux-ai/config.json", "/proc/self"] {
+    for s in [
+        ".ssh/",
+        ".aws/",
+        ".git/credentials",
+        ".netrc",
+        ".gnupg/",
+        "tuiai/config.json",
+        "termux-ai/config.json",
+        "/proc/self",
+    ] {
         if path.contains(s) {
             return true;
         }
@@ -153,7 +178,11 @@ pub fn plan_check(command: &str) -> Result<Vec<Segment>, ToolError> {
             return Err(ToolError::s("Error: empty pipe segment."));
         }
         let prog = &seg[0];
-        if prog.contains('/') || prog.contains('\\') || prog.starts_with('~') || prog.starts_with('.') {
+        if prog.contains('/')
+            || prog.contains('\\')
+            || prog.starts_with('~')
+            || prog.starts_with('.')
+        {
             return Err(ToolError::s(format!(
                 "Error: program name '{prog}' must be a bare command name resolved via PATH (paths are not allowed in Plan mode)."
             )));
@@ -169,7 +198,11 @@ pub fn plan_check(command: &str) -> Result<Vec<Segment>, ToolError> {
         let args = &seg[1..];
         if prog == "git" {
             check_git(args)?;
-        } else if ["cat", "head", "tail", "grep", "diff", "file", "stat", "find"].contains(&prog.as_str()) {
+        } else if [
+            "cat", "head", "tail", "grep", "diff", "file", "stat", "find",
+        ]
+        .contains(&prog.as_str())
+        {
             for a in args {
                 if !a.starts_with('-') && is_sensitive_path(a) {
                     return Err(ToolError::s(format!(
@@ -203,7 +236,9 @@ fn check_git(args: &[String]) -> Result<(), ToolError> {
         }
         if a.starts_with('-') {
             if output_writing_arg(a) || a == "-c" {
-                return Err(ToolError::s(format!("Error: git flag '{a}' is blocked in Plan mode.")));
+                return Err(ToolError::s(format!(
+                    "Error: git flag '{a}' is blocked in Plan mode."
+                )));
             }
             i += 1;
             continue;
@@ -265,12 +300,16 @@ fn run_plan_blocking(segments: &[Segment], cwd: &std::path::Path, timeout: Durat
     use std::process::{Command, Stdio};
     let mut children: Vec<std::process::Child> = vec![];
     let mut prev_stdout: Option<std::process::ChildStdout> = None;
-    let n = segments.len();
-    for (i, seg) in segments.iter().enumerate() {
+    for seg in segments.iter() {
         let mut cmd = Command::new(&seg.argv[0]);
         cmd.args(&seg.argv[1..]).current_dir(cwd);
-        cmd.stdin(prev_stdout.take().map(Stdio::from).unwrap_or_else(Stdio::null));
-        cmd.stdout(if i == n - 1 { Stdio::piped() } else { Stdio::piped() });
+        cmd.stdin(
+            prev_stdout
+                .take()
+                .map(Stdio::from)
+                .unwrap_or_else(Stdio::null),
+        );
+        cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
         let child = cmd
             .spawn()
@@ -287,7 +326,10 @@ fn run_plan_blocking(segments: &[Segment], cwd: &std::path::Path, timeout: Durat
         loop {
             if std::time::Instant::now() > deadline {
                 kill_children(&mut children);
-                return Err(ToolError::s(format!("Error: command timed out after {}s.", timeout.as_secs())));
+                return Err(ToolError::s(format!(
+                    "Error: command timed out after {}s.",
+                    timeout.as_secs()
+                )));
             }
             match so.read(&mut buf) {
                 Ok(0) => break,

@@ -26,7 +26,9 @@ struct Release {
 
 async fn fetch_release() -> Result<Release, String> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let mut rb = reqwest::Client::new().get(&url).timeout(std::time::Duration::from_secs(15));
+    let mut rb = reqwest::Client::new()
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(15));
     if let Ok(tok) = std::env::var("GITHUB_TOKEN").or_else(|_| std::env::var("GH_TOKEN")) {
         rb = rb.header("Authorization", format!("token {tok}"));
     }
@@ -39,7 +41,12 @@ async fn fetch_release() -> Result<Release, String> {
         return Err(format!("github returned {}", resp.status()));
     }
     let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    let tag = v.get("tag_name").and_then(|t| t.as_str()).unwrap_or("").trim_start_matches('v').to_string();
+    let tag = v
+        .get("tag_name")
+        .and_then(|t| t.as_str())
+        .unwrap_or("")
+        .trim_start_matches('v')
+        .to_string();
     let assets = v
         .get("assets")
         .and_then(|a| a.as_array())
@@ -47,7 +54,10 @@ async fn fetch_release() -> Result<Release, String> {
             arr.iter()
                 .filter_map(|a| {
                     let name = a.get("name").and_then(|n| n.as_str())?.to_string();
-                    let url = a.get("browser_download_url").and_then(|u| u.as_str())?.to_string();
+                    let url = a
+                        .get("browser_download_url")
+                        .and_then(|u| u.as_str())?
+                        .to_string();
                     Some((name, url))
                 })
                 .collect()
@@ -58,7 +68,13 @@ async fn fetch_release() -> Result<Release, String> {
 
 fn version_tuple(v: &str) -> Vec<u64> {
     v.split('.')
-        .map(|p| p.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u64>().unwrap_or(0))
+        .map(|p| {
+            p.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse::<u64>()
+                .unwrap_or(0)
+        })
         .collect()
 }
 
@@ -95,7 +111,12 @@ pub async fn self_update() -> Result<String, String> {
         return Err("downloaded file too small — refusing to install".into());
     }
     if let Some((_, sum_url)) = release.assets.iter().find(|(n, _)| n == "sha256sums.txt") {
-        if let Ok(text) = client.get(sum_url).timeout(std::time::Duration::from_secs(15)).send().await {
+        if let Ok(text) = client
+            .get(sum_url)
+            .timeout(std::time::Duration::from_secs(15))
+            .send()
+            .await
+        {
             if let Ok(text) = text.text().await {
                 let want = text
                     .lines()
@@ -105,7 +126,9 @@ pub async fn self_update() -> Result<String, String> {
                 if let Some(want) = want {
                     let got = sha256_hex(&bytes);
                     if !want.eq_ignore_ascii_case(&got) {
-                        return Err(format!("checksum mismatch (want {want}, got {got}) — aborting"));
+                        return Err(format!(
+                            "checksum mismatch (want {want}, got {got}) — aborting"
+                        ));
                     }
                 }
             }
@@ -117,7 +140,8 @@ pub async fn self_update() -> Result<String, String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())?;
     }
     let backup = exe.with_extension("bak");
     let _ = std::fs::rename(&exe, &backup);
@@ -125,5 +149,9 @@ pub async fn self_update() -> Result<String, String> {
         let _ = std::fs::rename(&backup, &exe);
         format!("replace failed: {e}")
     })?;
-    Ok(format!("updated {VERSION} → {} (backup at {})", release.tag, backup.display()))
+    Ok(format!(
+        "updated {VERSION} → {} (backup at {})",
+        release.tag,
+        backup.display()
+    ))
 }

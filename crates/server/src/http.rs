@@ -82,24 +82,34 @@ async fn health() -> Json<Value> {
     Json(json!({"ok": true, "service": "tuiai"}))
 }
 
-async fn models(state: axum::extract::State<AppState>, headers: HeaderMap) -> Result<Json<Value>, StatusCode> {
+async fn models(
+    state: axum::extract::State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
     if check_auth(&state, &headers).await != StatusCode::OK {
         return Err(StatusCode::UNAUTHORIZED);
     }
     let cfg = state.cfg.lock().await.clone();
     let agent = Agent::new(cfg);
     let list = agent.provider.list_models().await;
-    Ok(Json(json!({"models": list, "active": agent.provider.model()})))
+    Ok(Json(
+        json!({"models": list, "active": agent.provider.model()}),
+    ))
 }
 
-async fn sessions(state: axum::extract::State<AppState>, headers: HeaderMap) -> Result<Json<Value>, StatusCode> {
+async fn sessions(
+    state: axum::extract::State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
     if check_auth(&state, &headers).await != StatusCode::OK {
         return Err(StatusCode::UNAUTHORIZED);
     }
     let cfg = state.cfg.lock().await.clone();
     let agent = Agent::new(cfg);
     let ws = agent.workspace_str();
-    let convs = agent.store.list_convs(if ws.is_empty() { None } else { Some(&ws) }, 50);
+    let convs = agent
+        .store
+        .list_convs(if ws.is_empty() { None } else { Some(&ws) }, 50);
     let items: Vec<Value> = convs
         .iter()
         .map(|c| {

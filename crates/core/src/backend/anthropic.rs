@@ -42,8 +42,11 @@ impl Anthropic {
                         blocks.push(json!({"type": "text", "text": m.content}));
                     }
                     for c in &m.tool_calls {
-                        let input = serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
-                        blocks.push(json!({"type": "tool_use", "id": c.id, "name": c.name, "input": input}));
+                        let input =
+                            serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
+                        blocks.push(
+                            json!({"type": "tool_use", "id": c.id, "name": c.name, "input": input}),
+                        );
                     }
                     messages.push(json!({"role": "assistant", "content": blocks}));
                 }
@@ -55,7 +58,9 @@ impl Anthropic {
                     });
                     if let Some(last) = messages.last_mut() {
                         if last.get("role").and_then(|r| r.as_str()) == Some("user") {
-                            if let Some(arr) = last.get_mut("content").and_then(|c| c.as_array_mut()) {
+                            if let Some(arr) =
+                                last.get_mut("content").and_then(|c| c.as_array_mut())
+                            {
                                 arr.push(block);
                                 continue;
                             }
@@ -65,13 +70,20 @@ impl Anthropic {
                 }
             }
         }
-        let model = req.model_override.clone().unwrap_or_else(|| self.model.clone());
+        let model = req
+            .model_override
+            .clone()
+            .unwrap_or_else(|| self.model.clone());
         let thinking_on = self.extended_thinking;
         let max_tokens = req
             .max_tokens
             .or(self.max_tokens)
             .unwrap_or(self.global_max_tokens)
-            .max(if thinking_on { self.thinking_budget + 1024 } else { 0 });
+            .max(if thinking_on {
+                self.thinking_budget + 1024
+            } else {
+                0
+            });
         let mut body = json!({
             "model": model,
             "max_tokens": max_tokens,
@@ -82,7 +94,8 @@ impl Anthropic {
             body["system"] = Value::String(system_parts.join("\n\n"));
         }
         if thinking_on {
-            body["thinking"] = json!({"type": "enabled", "budget_tokens": self.thinking_budget.max(1024)});
+            body["thinking"] =
+                json!({"type": "enabled", "budget_tokens": self.thinking_budget.max(1024)});
             body["temperature"] = json!(1);
         } else {
             body["temperature"] = json!(req.temperature.unwrap_or(self.temperature));
@@ -174,7 +187,11 @@ impl Anthropic {
     }
 }
 
-async fn pump_anthropic(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamEvent, BError>>, idle: Duration) -> Result<(), BError> {
+async fn pump_anthropic(
+    resp: reqwest::Response,
+    tx: mpsc::Sender<Result<StreamEvent, BError>>,
+    idle: Duration,
+) -> Result<(), BError> {
     let mut lb = LineBuffer::default();
     let mut stream = resp.bytes_stream();
     let mut input_tokens: u64 = 0;
@@ -197,7 +214,9 @@ async fn pump_anthropic(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamE
                 Some(d) => d,
                 None => continue,
             };
-            let Ok(evt) = serde_json::from_str::<Value>(data) else { continue };
+            let Ok(evt) = serde_json::from_str::<Value>(data) else {
+                continue;
+            };
             let etype = evt.get("type").and_then(|t| t.as_str()).unwrap_or("");
             match etype {
                 "error" => {
@@ -206,10 +225,17 @@ async fn pump_anthropic(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamE
                         .and_then(|m| m.as_str())
                         .unwrap_or("unknown stream error")
                         .to_string();
-                    return Err(BError { message: format!("anthropic error: {msg}"), transient: false, retry_after: None });
+                    return Err(BError {
+                        message: format!("anthropic error: {msg}"),
+                        transient: false,
+                        retry_after: None,
+                    });
                 }
                 "message_start" => {
-                    input_tokens = evt.pointer("/message/usage/input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+                    input_tokens = evt
+                        .pointer("/message/usage/input_tokens")
+                        .and_then(|x| x.as_u64())
+                        .unwrap_or(0);
                 }
                 "content_block_start" => {
                     let block = evt.get("delta").cloned().unwrap_or(Value::Null);
@@ -217,9 +243,19 @@ async fn pump_anthropic(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamE
                     let index = evt.get("index").and_then(|i| i.as_u64()).unwrap_or(0) as usize;
                     if btype == "tool_use" {
                         saw_content = true;
-                        let id = block.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
-                        let name = block.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
-                        let _ = tx.send(Ok(StreamEvent::ToolCallStart { index, id, name })).await;
+                        let id = block
+                            .get("id")
+                            .and_then(|i| i.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let name = block
+                            .get("name")
+                            .and_then(|n| n.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let _ = tx
+                            .send(Ok(StreamEvent::ToolCallStart { index, id, name }))
+                            .await;
                     }
                 }
                 "content_block_delta" => {
@@ -240,7 +276,12 @@ async fn pump_anthropic(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamE
                         "input_json_delta" => {
                             if let Some(pj) = delta.get("partial_json").and_then(|t| t.as_str()) {
                                 if !pj.is_empty() {
-                                    let _ = tx.send(Ok(StreamEvent::ToolCallDelta { index, json: pj.to_string() })).await;
+                                    let _ = tx
+                                        .send(Ok(StreamEvent::ToolCallDelta {
+                                            index,
+                                            json: pj.to_string(),
+                                        }))
+                                        .await;
                                 }
                             }
                         }
@@ -251,7 +292,11 @@ async fn pump_anthropic(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamE
                     if let Some(u) = evt.pointer("/usage/output_tokens").and_then(|x| x.as_u64()) {
                         output_tokens = u;
                     }
-                    if let Some(sr) = evt.get("delta").and_then(|d| d.get("stop_reason")).and_then(|s| s.as_str()) {
+                    if let Some(sr) = evt
+                        .get("delta")
+                        .and_then(|d| d.get("stop_reason"))
+                        .and_then(|s| s.as_str())
+                    {
                         let finish = match sr {
                             "end_turn" | "stop_sequence" => FinishReason::Stop,
                             "max_tokens" => FinishReason::Length,
@@ -259,7 +304,12 @@ async fn pump_anthropic(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamE
                             other => FinishReason::Other(other.to_string()),
                         };
                         if input_tokens > 0 || output_tokens > 0 {
-                            let _ = tx.send(Ok(StreamEvent::Usage { input: input_tokens, output: output_tokens })).await;
+                            let _ = tx
+                                .send(Ok(StreamEvent::Usage {
+                                    input: input_tokens,
+                                    output: output_tokens,
+                                }))
+                                .await;
                         }
                         let _ = tx.send(Ok(StreamEvent::Finish(finish))).await;
                         finished = true;
@@ -273,9 +323,15 @@ async fn pump_anthropic(resp: reqwest::Response, tx: mpsc::Sender<Result<StreamE
         }
     }
     if saw_content {
-        let _ = tx.send(Ok(StreamEvent::Finish(FinishReason::Other("stream ended".into())))).await;
+        let _ = tx
+            .send(Ok(StreamEvent::Finish(FinishReason::Other(
+                "stream ended".into(),
+            ))))
+            .await;
         Ok(())
     } else {
-        Err(BError::transient("empty response from anthropic (no content before stream end)"))
+        Err(BError::transient(
+            "empty response from anthropic (no content before stream end)",
+        ))
     }
 }

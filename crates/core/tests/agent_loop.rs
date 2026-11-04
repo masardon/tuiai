@@ -60,6 +60,7 @@ fn finish(reason: &str) -> String {
 }
 
 #[tokio::test]
+#[allow(clippy::field_reassign_with_default, clippy::await_holding_lock)]
 async fn agent_tool_round_trip() {
     let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("tuiai-agent-{}", std::process::id()));
@@ -103,7 +104,11 @@ async fn agent_tool_round_trip() {
 
     let (ev_tx, mut ev_rx) = mpsc::channel(128);
     let (_confirm_tx, confirm_rx) = mpsc::channel(4);
-    let handle = tokio::spawn(async move { agent.run_turn("read the file", ev_tx, Some(confirm_rx)).await });
+    let handle = tokio::spawn(async move {
+        agent
+            .run_turn("read the file", ev_tx, Some(confirm_rx))
+            .await
+    });
 
     let mut tool_results = vec![];
     let mut final_reply = String::new();
@@ -127,14 +132,21 @@ async fn agent_tool_round_trip() {
     assert!(final_reply.contains("hello from the file"));
 
     let store = tuiai_core::store::Store::open();
-    let conv = store.last_conv_in_workspace("").expect("conversation persisted");
+    let conv = store
+        .last_conv_in_workspace("")
+        .expect("conversation persisted");
     let msgs = store.get_msgs(&conv.id);
-    assert!(msgs.iter().any(|(r, c)| r == "user" && c.contains("read the file")));
-    assert!(msgs.iter().any(|(r, c)| r == "assistant" && c.contains("hello from the file")));
+    assert!(msgs
+        .iter()
+        .any(|(r, c)| r == "user" && c.contains("read the file")));
+    assert!(msgs
+        .iter()
+        .any(|(r, c)| r == "assistant" && c.contains("hello from the file")));
     std::fs::remove_dir_all(&dir).ok();
 }
 
 #[tokio::test]
+#[allow(clippy::field_reassign_with_default, clippy::await_holding_lock)]
 async fn split_tool_args_accumulate() {
     let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("tuiai-agent2-{}", std::process::id()));

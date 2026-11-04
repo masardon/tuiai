@@ -8,8 +8,23 @@ use walkdir::WalkDir;
 use super::ToolError;
 
 pub const IGNORE_DIRS: &[&str] = &[
-    ".git", "node_modules", "__pycache__", "venv", ".venv", "target", "dist", "build", ".tox",
-    ".mypy_cache", ".pytest_cache", ".idea", ".vscode", "vendor", "Pods", ".next", "coverage",
+    ".git",
+    "node_modules",
+    "__pycache__",
+    "venv",
+    ".venv",
+    "target",
+    "dist",
+    "build",
+    ".tox",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".idea",
+    ".vscode",
+    "vendor",
+    "Pods",
+    ".next",
+    "coverage",
 ];
 
 struct CompiledLang {
@@ -20,7 +35,8 @@ struct CompiledLang {
 }
 
 fn lang_patterns(ext: &str) -> Option<std::sync::Arc<CompiledLang>> {
-    static LANGS: OnceLock<std::collections::HashMap<&'static str, std::sync::Arc<CompiledLang>>> = OnceLock::new();
+    static LANGS: OnceLock<std::collections::HashMap<&'static str, std::sync::Arc<CompiledLang>>> =
+        OnceLock::new();
     let langs = LANGS.get_or_init(|| {
         let mk = |defs: Vec<(&'static str, &'static str)>, imports: Vec<&'static str>, routes: Vec<&'static str>, models: Vec<&'static str>| CompiledLang {
             defs: defs.into_iter().map(|(p, k)| (Regex::new(p).unwrap(), k)).collect(),
@@ -71,7 +87,10 @@ fn lang_patterns(ext: &str) -> Option<std::sync::Arc<CompiledLang>> {
 pub fn graphify(path: &Path, mode: &str) -> Result<String, ToolError> {
     let root = expand_tilde(path);
     if !root.is_dir() {
-        return Err(ToolError::s(format!("Error: '{}' is not a directory.", root.display())));
+        return Err(ToolError::s(format!(
+            "Error: '{}' is not a directory.",
+            root.display()
+        )));
     }
     #[derive(Debug)]
     struct Def(String, &'static str, String, usize);
@@ -80,21 +99,39 @@ pub fn graphify(path: &Path, mode: &str) -> Result<String, ToolError> {
     let mut routes: Vec<(String, String, String, usize)> = vec![];
     let mut models: Vec<(String, String)> = vec![];
     let mut local_names: HashSet<String> = HashSet::new();
-    let walker = WalkDir::new(&root)
-        .into_iter()
-        .filter_entry(|e| {
-            let name = e.file_name().to_string_lossy();
-            e.depth() == 0 || (!name.starts_with('.') && !IGNORE_DIRS.contains(&name.as_ref()))
-        });
+    let walker = WalkDir::new(&root).into_iter().filter_entry(|e| {
+        let name = e.file_name().to_string_lossy();
+        e.depth() == 0 || (!name.starts_with('.') && !IGNORE_DIRS.contains(&name.as_ref()))
+    });
     for entry in walker.flatten() {
         if !entry.file_type().is_file() {
             continue;
         }
-        let ext = entry.path().extension().and_then(|e| e.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
-        let Some(pat) = lang_patterns(&ext) else { continue };
-        let rel = entry.path().strip_prefix(&root).unwrap_or(entry.path()).to_string_lossy().to_string();
-        local_names.insert(entry.path().file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
-        let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
+        let ext = entry
+            .path()
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| format!(".{e}"))
+            .unwrap_or_default();
+        let Some(pat) = lang_patterns(&ext) else {
+            continue;
+        };
+        let rel = entry
+            .path()
+            .strip_prefix(&root)
+            .unwrap_or(entry.path())
+            .to_string_lossy()
+            .to_string();
+        local_names.insert(
+            entry
+                .path()
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default(),
+        );
+        let Ok(text) = std::fs::read_to_string(entry.path()) else {
+            continue;
+        };
         for (i, line) in text.lines().enumerate() {
             for (re, kind) in &pat.defs {
                 for cap in re.captures_iter(line) {
@@ -114,8 +151,14 @@ pub fn graphify(path: &Path, mode: &str) -> Result<String, ToolError> {
             }
             for re in &pat.routes {
                 for cap in re.captures_iter(line) {
-                    let method = cap.get(1).map(|m| m.as_str().to_uppercase()).unwrap_or_else(|| "?".into());
-                    let path_part = cap.get(cap.len() - 1).map(|m| m.as_str().to_string()).unwrap_or_default();
+                    let method = cap
+                        .get(1)
+                        .map(|m| m.as_str().to_uppercase())
+                        .unwrap_or_else(|| "?".into());
+                    let path_part = cap
+                        .get(cap.len() - 1)
+                        .map(|m| m.as_str().to_string())
+                        .unwrap_or_default();
                     routes.push((method, path_part, rel.clone(), i + 1));
                 }
             }
@@ -139,7 +182,10 @@ pub fn graphify(path: &Path, mode: &str) -> Result<String, ToolError> {
         let base_split = regex::Regex::new(r"[./:]+").unwrap();
         let mut edges: Vec<(String, String)> = vec![];
         for (src, module) in &imports {
-            let sb = Path::new(src).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let sb = Path::new(src)
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
             let mb = base_split
                 .split(module)
                 .last()
@@ -169,7 +215,10 @@ pub fn graphify(path: &Path, mode: &str) -> Result<String, ToolError> {
         }
     }
     if (mode == "calls" || mode == "all") && !defs.is_empty() {
-        out.push_str(&format!("### Definitions ({})\n| Name | Type | File:Line |\n|------|------|-----------|\n", defs.len()));
+        out.push_str(&format!(
+            "### Definitions ({})\n| Name | Type | File:Line |\n|------|------|-----------|\n",
+            defs.len()
+        ));
         for d in defs.iter().take(100) {
             out.push_str(&format!("| `{}` | {} | {}:{} |\n", d.0, d.1, d.2, d.3));
         }
@@ -189,8 +238,14 @@ pub fn graphify(path: &Path, mode: &str) -> Result<String, ToolError> {
     }
     if (mode == "models" || mode == "all") && !models.is_empty() {
         let mut seen = HashSet::new();
-        let uniq: Vec<&(String, String)> = models.iter().filter(|(n, _)| seen.insert(n.clone())).collect();
-        out.push_str(&format!("### Data Models ({})\n| Name | File |\n|------|------|\n", uniq.len()));
+        let uniq: Vec<&(String, String)> = models
+            .iter()
+            .filter(|(n, _)| seen.insert(n.clone()))
+            .collect();
+        out.push_str(&format!(
+            "### Data Models ({})\n| Name | File |\n|------|------|\n",
+            uniq.len()
+        ));
         for (n, f) in uniq.iter().take(50) {
             out.push_str(&format!("| `{n}` | {f} |\n"));
         }
@@ -202,7 +257,9 @@ pub fn graphify(path: &Path, mode: &str) -> Result<String, ToolError> {
 pub fn expand_tilde(p: &Path) -> std::path::PathBuf {
     let s = p.to_string_lossy();
     if s == "~" {
-        return std::env::var("HOME").map(std::path::PathBuf::from).unwrap_or_else(|_| p.to_path_buf());
+        return std::env::var("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| p.to_path_buf());
     }
     if let Some(rest) = s.strip_prefix("~/") {
         if let Ok(home) = std::env::var("HOME") {
@@ -226,11 +283,7 @@ mod tests {
             "use crate::util;\nfn main() {}\nstruct Foo;\nenum E { A }\n",
         )
         .unwrap();
-        std::fs::write(
-            dir.join("util.rs"),
-            "pub fn helper() -> i32 { 1 }\n",
-        )
-        .unwrap();
+        std::fs::write(dir.join("util.rs"), "pub fn helper() -> i32 { 1 }\n").unwrap();
         let out = graphify(&dir, "all").unwrap();
         assert!(out.contains("fn"));
         assert!(out.contains("main"));

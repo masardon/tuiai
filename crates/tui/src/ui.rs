@@ -21,15 +21,25 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     match &app.popup {
         Popup::Help => draw_help(f, f.area()),
-        Popup::Models { items, selected } => {
-            draw_list(f, f.area(), "models (Enter to switch, Esc to close)", items, *selected)
-        }
-        Popup::Sessions { items, selected, .. } => {
-            draw_list(f, f.area(), "sessions (Enter to load, Esc to close)", items, *selected)
-        }
-        Popup::Confirm { lines, selected, .. } => {
-            draw_confirm(f, f.area(), lines, *selected)
-        }
+        Popup::Models { items, selected } => draw_list(
+            f,
+            f.area(),
+            "models (Enter to switch, Esc to close)",
+            items,
+            *selected,
+        ),
+        Popup::Sessions {
+            items, selected, ..
+        } => draw_list(
+            f,
+            f.area(),
+            "sessions (Enter to load, Esc to close)",
+            items,
+            *selected,
+        ),
+        Popup::Confirm {
+            lines, selected, ..
+        } => draw_confirm(f, f.area(), lines, *selected),
         Popup::None => {}
     }
 }
@@ -45,7 +55,12 @@ fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(Span::styled(title, Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)))
+                .title(Span::styled(
+                    title,
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ))
                 .title_bottom(Span::styled(
                     if build { " BUILD " } else { " plan " },
                     if build {
@@ -74,7 +89,11 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
         let lines = app.input.lines().count().max(1);
         let last_line = &app.input.lines().last().unwrap_or("");
         let w = last_line.chars().count() as u16;
-        let lx = if (w as usize) < (area.width.saturating_sub(2)) as usize { inner + w } else { inner + area.width - 3 };
+        let lx = if (w as usize) < (area.width.saturating_sub(2)) as usize {
+            inner + w
+        } else {
+            inner + area.width - 3
+        };
         let ly = y + (lines as u16 - 1);
         f.set_cursor_position((lx, ly));
     }
@@ -87,22 +106,34 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         Span::styled(
             if build { "BUILD" } else { "plan" },
             if build {
-                Style::default().fg(Color::Black).bg(Color::Green).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Green)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(Color::DarkGray)
             },
         ),
-        Span::styled(format!(" │ {backend}:{model}"), Style::default().fg(Color::Cyan)),
+        Span::styled(
+            format!(" │ {backend}:{model}"),
+            Style::default().fg(Color::Cyan),
+        ),
     ];
     if let Some((i, o)) = app.last_usage {
-        spans.push(Span::styled(format!(" │ ↑{i} ↓{o}"), Style::default().fg(Color::DarkGray)));
+        spans.push(Span::styled(
+            format!(" │ ↑{i} ↓{o}"),
+            Style::default().fg(Color::DarkGray),
+        ));
     }
     spans.push(Span::styled(
         format!(" │ ↑{ti} ↓{to} session"),
         Style::default().fg(Color::DarkGray),
     ));
     if let Some(note) = &app.streaming_note {
-        spans.push(Span::styled(format!(" │ {}", note), Style::default().fg(Color::Blue)));
+        spans.push(Span::styled(
+            format!(" │ {}", note),
+            Style::default().fg(Color::Blue),
+        ));
     }
     spans.push(Span::styled(
         " │ Ctrl+T mode · /help",
@@ -155,15 +186,16 @@ fn draw_help(f: &mut Frame, area: Rect) {
 fn draw_list(f: &mut Frame, area: Rect, title: &str, items: &[String], selected: usize) {
     let rect = centered(area, 70, 60);
     f.render_widget(Clear, rect);
-    let list_items: Vec<ListItem> = items
-        .iter()
-        .map(|i| ListItem::new(i.clone()))
-        .collect();
+    let list_items: Vec<ListItem> = items.iter().map(|i| ListItem::new(i.clone())).collect();
     let mut state = ListState::default();
     state.select(Some(selected));
     let list = List::new(list_items)
         .block(Block::default().borders(Borders::ALL).title(title))
-        .highlight_style(Style::default().bg(Color::DarkGray).add_modifier(Modifier::BOLD));
+        .highlight_style(
+            Style::default()
+                .bg(Color::DarkGray)
+                .add_modifier(Modifier::BOLD),
+        );
     f.render_stateful_widget(list, rect, &mut state);
 }
 
@@ -179,7 +211,12 @@ fn draw_confirm(f: &mut Frame, area: Rect, lines: &[String], selected: usize) {
         .map(|l| Line::styled(l.clone(), Style::default().fg(Color::Reset)))
         .collect();
     let para = Paragraph::new(shown)
-        .block(Block::default().borders(Borders::ALL).title(" confirmation ").border_style(Style::default().fg(Color::Yellow)))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" confirmation ")
+                .border_style(Style::default().fg(Color::Yellow)),
+        )
         .wrap(Wrap { trim: false });
     f.render_widget(para, rect);
 }

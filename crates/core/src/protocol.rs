@@ -20,8 +20,12 @@ pub struct ConfirmCall {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentEvent {
     TurnStart,
-    TextDelta { text: String },
-    ThinkingDelta { text: String },
+    TextDelta {
+        text: String,
+    },
+    ThinkingDelta {
+        text: String,
+    },
     ToolStart {
         id: u64,
         name: String,
