@@ -379,7 +379,7 @@ impl Store {
         let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
         let out = crate::config::config_dir().join(format!("backup-{ts}.db"));
         self.conn
-            .query_row("VACUUM INTO ?", params![out.to_string_lossy()], |_| Ok(()))
+            .execute("VACUUM INTO ?1", params![out.to_string_lossy()])
             .map_err(|e| e.to_string())?;
         let mut backups: Vec<PathBuf> = std::fs::read_dir(crate::config::config_dir())
             .map(|rd| {

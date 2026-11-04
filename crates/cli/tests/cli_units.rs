@@ -198,3 +198,32 @@ fn backend_add_rejects_insecure_url() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("https"));
     assert!(!dir.join("config.json").exists());
 }
+
+#[test]
+fn sessions_and_backup_work_on_fresh_db() {
+    let dir = fresh_dir("sessions");
+    let out = run_cli(&dir, &["sessions", "list"]);
+    assert!(
+        out.status.success(),
+        "sessions list failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("no sessions yet"));
+
+    let out = run_cli(&dir, &["backup"]);
+    assert!(
+        out.status.success(),
+        "backup failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let backups = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("backup-"))
+        .count();
+    assert_eq!(backups, 1);
+
+    let out = run_cli(&dir, &["usage"]);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("no usage logged yet"));
+}

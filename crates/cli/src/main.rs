@@ -1,6 +1,7 @@
 mod backend_cmd;
 mod import_cmd;
 mod run_cmd;
+mod session_cmd;
 mod skills_cmd;
 mod update_cmd;
 
@@ -75,6 +76,12 @@ enum Command {
         #[command(subcommand)]
         cmd: Option<backend_cmd::BackendCmd>,
     },
+    Sessions {
+        #[command(subcommand)]
+        cmd: Option<session_cmd::SessionsCmd>,
+    },
+    Backup {},
+    Usage {},
 }
 
 #[derive(Subcommand)]
@@ -282,6 +289,11 @@ async fn async_main(cli: Cli) {
         Some(Command::Backend { cmd }) => {
             backend_cmd::run(cmd.unwrap_or(backend_cmd::BackendCmd::List {})).await
         }
+        Some(Command::Sessions { cmd }) => {
+            session_cmd::run(cmd.unwrap_or(session_cmd::SessionsCmd::List { limit: 30 }))
+        }
+        Some(Command::Backup {}) => session_cmd::backup(),
+        Some(Command::Usage {}) => session_cmd::usage(),
     }
 }
 
