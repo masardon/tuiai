@@ -35,6 +35,7 @@ pub enum Popup {
         items: Vec<String>,
         ids: Vec<String>,
         selected: usize,
+        delete_armed: bool,
     },
     Confirm {
         id: u64,
@@ -237,6 +238,7 @@ pub struct App {
     pub should_quit: bool,
     pub window: u64,
     pub last_reply: Option<String>,
+    pub assistant_buf: String,
     pub backend_label: String,
     pub model_label: String,
     pub build_mode: bool,
@@ -270,6 +272,7 @@ impl App {
             should_quit: false,
             window,
             last_reply: None,
+            assistant_buf: String::new(),
             backend_label,
             model_label,
             build_mode,
@@ -459,30 +462,105 @@ impl App {
                 ));
             }
             "/sessions" => {
-                let g = self.agent.lock().await;
-                let ws = g.workspace_str();
-                let convs = g
-                    .store
-                    .list_convs(if ws.is_empty() { None } else { Some(&ws) }, 30);
-                let items = convs
-                    .iter()
-                    .map(|c| {
-                        format!(
-                            "{}{} {} · {} msgs · {}",
-                            if c.tag.is_some() { "#" } else { "" },
-                            c.tag.clone().unwrap_or_default(),
-                            c.title,
-                            c.msg_count,
-                            tuiai_core::util::fmt_age(c.updated)
-                        )
-                    })
-                    .collect();
-                let ids = convs.iter().map(|c| c.id.clone()).collect();
-                self.popup = Popup::Sessions {
-                    items,
-                    ids,
-                    selected: 0,
+                let found = {
+                    let g = self.agent.lock().await;
+                    let ws = g.workspace_str();
+                    let mut items = Vec::new();
+                    let mut ids = Vec::new();
+                    if rest.trim().is_empty() {
+                        let convs = g
+                            .store
+                            .list_convs(if ws.is_empty() { None } else { Some(&ws) }, 30);
+                        for c in convs {
+                            items.push(format!(
+                                "{}{} {} · {} msgs · {}",
+                                if c.tag.is_some() { "#" } else { "" },
+                                c.tag.clone().unwrap_or_default(),
+                                c.title,
+                                c.msg_count,
+                                tuiai_core::util::fmt_age(c.updated)
+                            ));
+                            ids.push(c.id);
+                        }
+                    } else {
+                        for (id, title, snippet) in g.store.search(rest.trim(), None) {
+                            let snippet = snippet.replace('\n', " ");
+                            items.push(format!(
+                                "{} — {}",
+                                title,
+                                tuiai_core::util::truncate(&snippet, 70)
+                            ));
+                            ids.push(id);
+                        }
+                    }
+                    if items.is_empty() {
+                        None
+                    } else {
+                        Some((items, ids))
+                    }
                 };
+                match found {
+                    Some((items, ids)) => {
+                        self.popup = Popup::Sessions {
+                            items,
+                            ids,
+                            selected: 0,
+                            delete_armed: false,
+                        };
+                    }
+                    None => self.push_system(&format!(
+                        "[no sessions{}]",
+                        if rest.trim().is_empty() {
+                            String::new()
+                        } else {
+                            format!(" matching '{}'", rest.trim())
+                        }
+                    )),
+                }
+            }
+            "/copy" => self.copy_last_reply(),
+            "/rename" => {
+                let title = rest.trim();
+                if title.is_empty() {
+                    self.push_notice(Level::Warn, "usage: /rename <title>");
+                } else {
+                    let g = self.agent.lock().await;
+                    if let Some(id) = g.conv_id.clone() {
+                        g.store.rename(&id, title);
+                        drop(g);
+                        self.push_system(&format!("[renamed session → {title}]"));
+                    } else {
+                        drop(g);
+                        self.push_system("[no active session]");
+                    }
+                }
+            }
+            "/export" => {
+                let found = {
+                    let g = self.agent.lock().await;
+                    g.conv_id
+                        .clone()
+                        .map(|id| (id.clone(), g.store.export_md(&id)))
+                };
+                let Some((id, md)) = found else {
+                    self.push_system("[no active session]");
+                    return;
+                };
+                match md {
+                    Some(md) => {
+                        let path = if rest.trim().is_empty() {
+                            format!("tuiai-{}.md", id.chars().take(8).collect::<String>())
+                        } else {
+                            rest.trim().to_string()
+                        };
+                        match std::fs::write(&path, md) {
+                            Ok(()) => self.push_system(&format!("[exported → {path}]")),
+                            Err(e) => self
+                                .push_notice(Level::Error, &format!("could not write {path}: {e}")),
+                        }
+                    }
+                    None => self.push_notice(Level::Error, "could not export session"),
+                }
             }
             "/model" => {
                 if rest.is_empty() {
@@ -668,6 +746,28 @@ impl App {
         }
     }
 
+    pub fn copy_last_reply(&mut self) {
+        let text = self.last_reply.clone().unwrap_or_default();
+        if text.is_empty() {
+            self.push_system("[no assistant reply to copy]");
+        } else if copy_to_clipboard(&text) {
+            self.push_system(&format!("[copied {} chars to clipboard]", text.len()));
+        } else {
+            self.push_notice(
+                Level::Warn,
+                "no clipboard tool found (tried OSC52, wl-copy, xclip, xsel)",
+            );
+        }
+    }
+
+    pub async fn delete_session(&mut self, id: &str) {
+        {
+            let g = self.agent.lock().await;
+            g.store.delete_conv(id);
+        }
+        self.push_system(&format!("[deleted session {}…]", &id[..id.len().min(8)]));
+    }
+
     pub async fn delete_backend(&mut self, name: &str) {
         let result = {
             let mut g = self.agent.lock().await;
@@ -725,9 +825,72 @@ impl App {
     }
 }
 
+fn copy_to_clipboard(text: &str) -> bool {
+    if pipe_to("termux-clipboard-set", &[], text)
+        || pipe_to("wl-copy", &[], text)
+        || pipe_to("xclip", &["-selection", "clipboard"], text)
+        || pipe_to("xsel", &["--clipboard", "--input"], text)
+    {
+        return true;
+    }
+    let encoded = base64(text.as_bytes());
+    let mut out = std::io::stdout();
+    use std::io::Write;
+    out.write_all(format!("\x1b]52;c;{encoded}\x07").as_bytes())
+        .is_ok()
+        && out.flush().is_ok()
+}
+
+fn pipe_to(program: &str, args: &[&str], text: &str) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let Ok(mut child) = Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(text.as_bytes());
+    }
+    child.wait().map(|s| s.success()).unwrap_or(false)
+}
+
+fn base64(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b1 = chunk[0];
+        let b2 = *chunk.get(1).unwrap_or(&0);
+        let b3 = *chunk.get(2).unwrap_or(&0);
+        out.push(TABLE[(b1 >> 2) as usize] as char);
+        out.push(TABLE[(((b1 & 0x03) << 4) | (b2 >> 4)) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(((b2 & 0x0f) << 2) | (b3 >> 6)) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(b3 & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base64_encodes() {
+        assert_eq!(base64(b"hi"), "aGk=");
+        assert_eq!(base64(b"hello"), "aGVsbG8=");
+    }
 
     #[test]
     fn help_items_are_commands() {

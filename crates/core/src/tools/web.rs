@@ -1,7 +1,7 @@
 use std::net::{IpAddr, ToSocketAddrs};
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::ToolError;
 
@@ -415,31 +415,6 @@ pub async fn web_search(query: &str) -> Result<String, ToolError> {
         ));
     }
     Ok(out)
-}
-
-pub async fn weather(lat: Option<f64>, lon: Option<f64>) -> Result<String, ToolError> {
-    let (lat, lon) = match (lat, lon) {
-        (Some(a), Some(b)) => (a, b),
-        _ => {
-            return Err(ToolError::s(
-                "Error: weather requires latitude and longitude.",
-            ))
-        }
-    };
-    let url = format!("https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,weather_code&forecast_days=1");
-    let client = reqwest::Client::new();
-    let resp = client
-        .get(&url)
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await;
-    match resp {
-        Ok(r) if r.status().is_success() => match r.json::<Value>().await {
-            Ok(v) => Ok(serde_json::to_string_pretty(&v).unwrap_or(json!({}).to_string())),
-            Err(e) => Err(ToolError::s(format!("Error: {e}"))),
-        },
-        _ => Err(ToolError::s("Error: could not fetch weather.")),
-    }
 }
 
 #[cfg(test)]

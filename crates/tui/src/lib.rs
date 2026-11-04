@@ -99,10 +99,12 @@ async fn event_loop(
 async fn handle_agent_event(app: &mut App, event: AgentEvent) {
     match event {
         AgentEvent::TurnStart => {
+            app.assistant_buf.clear();
             app.start_assistant();
             app.scroll = u16::MAX;
         }
         AgentEvent::TextDelta { text } => {
+            app.assistant_buf.push_str(&text);
             app.append_assistant(&text);
             app.scroll = u16::MAX;
         }
@@ -142,6 +144,10 @@ async fn handle_agent_event(app: &mut App, event: AgentEvent) {
             app.push_changed(&files);
         }
         AgentEvent::TurnEnd { .. } => {
+            let reply = app.assistant_buf.trim();
+            if !reply.is_empty() {
+                app.last_reply = Some(reply.to_string());
+            }
             app.finish_assistant();
             app.turn_active = false;
             app.ev_rx = None;
@@ -206,12 +212,29 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             items,
             ids,
             selected,
+            delete_armed,
         } => {
             let len = items.len();
             match key.code {
                 KeyCode::Esc => app.popup = Popup::None,
-                KeyCode::Up => *selected = selected.saturating_sub(1),
-                KeyCode::Down => *selected = (*selected + 1).min(len.saturating_sub(1)),
+                KeyCode::Up => {
+                    *selected = selected.saturating_sub(1);
+                    *delete_armed = false;
+                }
+                KeyCode::Down => {
+                    *selected = (*selected + 1).min(len.saturating_sub(1));
+                    *delete_armed = false;
+                }
+                KeyCode::Char('d') | KeyCode::Char('D') => {
+                    if *delete_armed {
+                        if let Some(id) = ids.get(*selected).cloned() {
+                            app.delete_session(&id).await;
+                            app.handle_command("/sessions").await;
+                        }
+                    } else {
+                        *delete_armed = true;
+                    }
+                }
                 KeyCode::Enter => {
                     if let Some(id) = ids.get(*selected).cloned() {
                         {
@@ -384,6 +407,7 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                     app.push_system("Ctrl+C again to quit");
                 }
             }
+            KeyCode::Char('y') | KeyCode::Char('Y') => app.copy_last_reply(),
             KeyCode::Char('d') | KeyCode::Char('D') => return true,
             _ => {}
         }

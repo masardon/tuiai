@@ -47,14 +47,18 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             *selected,
         ),
         Popup::Sessions {
-            items, selected, ..
-        } => draw_list(
-            f,
-            f.area(),
-            "sessions (Enter to load, Esc to close)",
             items,
-            *selected,
-        ),
+            selected,
+            delete_armed,
+            ..
+        } => {
+            let title = if *delete_armed {
+                " sessions (press d again to delete, Esc to cancel) "
+            } else {
+                " sessions (Enter load · /sessions <query> search · d delete · Esc) "
+            };
+            draw_list(f, f.area(), title, items, *selected)
+        }
         Popup::Confirm {
             lines, selected, ..
         } => draw_confirm(f, f.area(), lines, *selected),
