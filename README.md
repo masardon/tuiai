@@ -265,14 +265,14 @@ tuiai backend use anthropic
 tuiai backend remove groq
 ```
 
-Free-tier presets: `gemini`, `groq`, `openrouter`, `mistral`, `nara`, `zai`, `sambanova`, `scaleway`, `siliconflow`, `typhoon`, `cohere`, `poolside`, `vercel`. Paid/standard presets: `openai`, `anthropic`, `deepseek`, `xai`, `together`.
+Free-tier presets: `gemini`, `groq`, `openrouter`, `mistral`, `nara`, `zai`, `sambanova`, `scaleway`, `siliconflow`, `typhoon`, `cohere`, `vercel`. Paid/standard presets: `openai`, `anthropic`, `deepseek`, `xai`, `together`.
 
 | Preset | Base URL | Default model | Free tier |
 |---|---|---|---|
 | `nara` | `https://router.bynara.id/v1` | `laguna-s-2.1` | 7M tokens/day, 15 rpm, no card |
 | `zai` | `https://api.z.ai/api/paas/v4` | `glm-4.7-flash` | GLM Flash models are $0 |
 | `groq` | `https://api.groq.com/openai/v1` | `openai/gpt-oss-120b` | open-weight models, phone verification |
-| `openrouter` | `https://openrouter.ai/api/v1` | `poolside/laguna-s-2.1:free` | rotating `:free` models, 50 req/day |
+| `openrouter` | `https://openrouter.ai/api/v1` | `google/gemma-4-31b-it:free` | rotating `:free` models, 50 req/day |
 | `gemini` | `https://generativelanguage.googleapis.com` | `gemini-2.5-flash` | Flash / Flash-Lite |
 | `mistral` | `https://api.mistral.ai/v1` | `mistral-large-latest` | free mode, evaluation/prototyping |
 | `sambanova` | `https://api.sambanova.ai/v1` | `gpt-oss-120b` | rate-limited free tier, no card |
@@ -280,10 +280,9 @@ Free-tier presets: `gemini`, `groq`, `openrouter`, `mistral`, `nara`, `zai`, `sa
 | `siliconflow` | `https://api.siliconflow.cn/v1` | `Qwen/Qwen2.5-7B-Instruct` | select models permanently free |
 | `typhoon` | `https://api.opentyphoon.ai/v1` | `typhoon-v2.5-30b-a3b-instruct` | free research showcase |
 | `cohere` | `https://api.cohere.ai/compatibility/v1` | `command-a-03-2025` | trial key: evaluation only |
-| `poolside` | `https://inference.poolside.ai/v1` | `laguna-s-2.1` | free developer key |
 | `vercel` | `https://ai-gateway.vercel.sh/v1` | `deepseek/deepseek-r1` | monthly free credit |
 
-Free tiers change without notice; `tuiai backend test <name>` verifies a key and lists live models.
+Free tiers change without notice; `tuiai backend test <name>` verifies a key and lists live models. (The `poolside` preset was removed after Poolside Platform inference shut down on 2026-10-31.)
 
 Or describe any backend explicitly:
 

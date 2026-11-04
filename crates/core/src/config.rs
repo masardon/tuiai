@@ -154,7 +154,7 @@ pub const PRESETS: &[Preset] = &[
         id: "openrouter",
         kind: ProfileKind::OpenAi,
         base_url: "https://openrouter.ai/api/v1",
-        model: "poolside/laguna-s-2.1:free",
+        model: "google/gemma-4-31b-it:free",
         free: true,
         note: "rotating :free models, 50 req/day (1000 after $10)",
     },
@@ -245,14 +245,6 @@ pub const PRESETS: &[Preset] = &[
         model: "command-a-03-2025",
         free: true,
         note: "trial key: evaluation only",
-    },
-    Preset {
-        id: "poolside",
-        kind: ProfileKind::OpenAi,
-        base_url: "https://inference.poolside.ai/v1",
-        model: "laguna-s-2.1",
-        free: true,
-        note: "free developer API key, coding models",
     },
     Preset {
         id: "vercel",
