@@ -7,7 +7,9 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 ### Providers
 - [x] OpenAI-compatible (SSE streaming, tool-call accumulation by index, stream_options self-heal, reasoning_effort passthrough + strip-retry)
 - [x] Native Ollama `/api/chat` (NDJSON, per-model thinking detection via `/api/show`, `think:false`, `keep_alive`, usage from eval counters)
-- [x] Anthropic Messages API (SSE, extended thinking, tool_use blocks, tool_result blocks)
+- [x] Anthropic Messages API (SSE, extended thinking, tool_use blocks, tool_result blocks) — `/v1/models` catalog fixed
+- [x] Native Gemini `v1beta` streaming (function calls, thought parts, usage metadata, prompt-block surfacing, model list)
+- [x] Curated backend presets and version-aware base-URL normalization across all providers
 - [x] One-layer retry with Retry-After (429 + 503), exponential backoff, transient classification
 - [x] Stream idle timeout; mid-stream error events surfaced (never silently swallowed — locked by tests)
 - [x] Empty-response guard (message_start-only / usage-only streams are transient errors — locked by tests)
@@ -39,9 +41,11 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 
 ### Sessions
 - [x] SQLite + FTS5 (phrase-quoted MATCH, LIKE fallback), workspace-scoped (git-root anchor), auto-resume, named/tagged sessions, load/list/rename/delete, undo pair, VACUUM INTO backup (keeps last 5)
+- [x] CLI: `tuiai sessions list|search|rename|delete|export`, `tuiai backup`, `tuiai usage`
 
 ### Surfaces
-- [x] TUI (ratatui): markdown+mermaid rendering, streaming transcript, tool steps, confirm modal (scrollable full args), model/sessions popups, help, status bar (BUILD/plan, backend:model, usage), input history, multi-line (Ctrl+J), mouse scroll, Ctrl+T, Ctrl+C cancel-then-exit
+- [x] TUI (ratatui): markdown+mermaid rendering, streaming transcript, tool steps, confirm modal (scrollable full args), model/sessions popups, status bar (BUILD/plan, backend:model, usage), input history, multi-line (Ctrl+J), mouse scroll, Ctrl+T, Ctrl+C cancel-then-exit
+- [x] TUI backend manager (list/add/edit/delete, preset picker, masked keys), actionable help (Enter runs commands), session search/delete, `/copy` + Ctrl+Y (OSC52 or native clipboard tools), `/rename`, `/export`
 - [x] CLI JSON-lines (`tuiai run -j`) with proper exit codes (Fatal/TurnEnd ok=false → 1)
 - [x] HTTP daemon (`tuiai serve`): SSE /chat + /confirm/{id} + /models + /sessions + /health, bearer-token auth (auto-generated)
 - [x] MCP stdio server (`tuiai mcp`): initialize, tools/list, tools/call, ping — plan-safe by default, TUIAI_MCP_BUILD=1 for writes
@@ -53,7 +57,8 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 ### Ops
 - [x] `tuiai import` — config + skills + full history DB from termux-ai (schema-resilient; verified against a real 372-conversation install)
 - [x] `tuiai update` — GitHub Releases, SHA-256 verification, atomic swap with .bak
-- [x] install.sh (platform detection, checksum verify, PATH marker)
+- [x] install.sh (platform detection, checksum verify, PATH marker) and uninstall.sh (`--purge`)
+- [x] docs/SOAK.md long-run checklist
 - [x] CI (fmt + clippy -D warnings + tests) and release matrix (musl x64/arm64, android, macOS both)
 
 ## Deliberately cut (per the lean decision)
@@ -65,3 +70,5 @@ Office/PDF reading · weather tool · `test` tool (run_command covers it) · EN/
 - HTTP daemon: single in-flight conversation per request (stateless via the store — by design)
 - No cross-hop resolve pinning for DNS-rebinding (redirect validation covers the practical cases; documented)
 - Input editor: no cursor mid-line editing (append-only + backspace) — fine for v1
+- Clipboard uses OSC52/native tools; no built-in image/file clipboard
+- Release workflows and tags have not been exercised yet (local commits only)

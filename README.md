@@ -89,6 +89,7 @@ Add `--tools true` to allow edits, `-y` to auto-approve, `-j` for JSON-lines, `-
 | `↑` / `↓` | Cycle prompt history |
 | `PgUp` / `PgDn` | Scroll the transcript |
 | `Ctrl+T` | Toggle **BUILD** / **PLAN** mode |
+| `Ctrl+Y` | Copy the last assistant reply to the clipboard |
 | `Ctrl+C` | Cancel the running turn; press twice (within 2 s) to quit |
 | `Ctrl+D` | Quit |
 | `Esc` | Close a popup |
@@ -104,9 +105,14 @@ In popups: `↑`/`↓` move, `Enter` select, `Esc` close. In the confirmation mo
 | `/build`, `/tools` | Switch to BUILD mode (writes allowed) |
 | `/plan` | Switch to PLAN mode (read-only) |
 | `/sessions` | Browse and resume workspace sessions |
+| `/sessions <query>` | Full-text search sessions |
+| `/copy` | Copy the last reply (OSC52 / `wl-copy` / `xclip` / `xsel`) |
+| `/rename <title>` | Rename the current session |
+| `/export [file]` | Export the current session as Markdown |
 | `/model` | Pick a model from the provider catalog |
 | `/model <name>` | Set the model directly |
-| `/backend` | List backends; `/backend <name>` switches and saves |
+| `/backend` | Manage backends (`a` add, `e` edit, `d` delete, Enter switch) |
+| `/backend <name>` | Switch and save directly |
 | `/graphify [path] [mode]` | Run the code graph (`deps`, `calls`, `api`, `models`, `all`) |
 | `/mermaid` | Export Mermaid diagrams from the last reply to `tuiai-diagrams.html` |
 | `/tokens` | Show session token usage and the model window |
@@ -237,19 +243,30 @@ tuiai ollama pull qwen2.5:3b
 tuiai config set backends.ollama.model qwen2.5:3b
 ```
 
-Add any OpenAI-compatible provider:
+Add a provider from a curated preset:
 
 ```bash
-tuiai config set backends.groq.base_url https://api.groq.com/openai/v1
-tuiai config set backends.groq.model llama-3.3-70b-versatile
-tuiai config set backends.groq.api_key gsk_xxx
-tuiai config set backends.groq.kind openai
-tuiai config set backend groq
+tuiai backend add groq --preset groq --api-key gsk_xxx --set-default
+tuiai backend list          # masked keys; * marks the active backend
+tuiai backend test groq     # live model list
+tuiai backend use anthropic
+tuiai backend remove groq
 ```
 
-Anthropic is auto-detected from `api.anthropic.com` (or set `kind anthropic`). The native Ollama path sends `think:false` for reasoning models (qwen3 etc.) and `keep_alive: 2h` — the two settings that make local models usable on a phone.
+Presets: `openai`, `anthropic`, `gemini`, `groq`, `openrouter`, `deepseek`, `xai`, `mistral`, `together`.
 
-Switch backends at runtime in the TUI with `/backend <name>`, or per-run with `tuiai run -m <model>`.
+Or describe any backend explicitly:
+
+```bash
+tuiai backend add local \
+  --kind openai --base-url http://localhost:8080 --model my-model
+```
+
+`--kind` is `openai`, `anthropic`, `gemini`, or `ollama`. Base URLs are normalized: an OpenAI-compatible base without a version segment gets `/v1`, while trailing `/v1` (Anthropic) or `/v1beta` (Gemini) is stripped. Non-local URLs must use `https`. API keys are stored in `config.json` (mode `0600`) and only shown masked; advanced fields remain available through `tuiai config set`.
+
+**Gemini** uses the native `v1beta` streaming API — function calling, usage metadata, and model listing included, no OpenAI-compatibility shim. **Anthropic** is auto-detected from `api.anthropic.com` (or set `kind anthropic`). The native **Ollama** path sends `think:false` for reasoning models (qwen3 etc.) and `keep_alive: 2h` — the two settings that make local models usable on a phone.
+
+In the TUI, `/backend` opens the manager (`a` add, `e` edit, `d` delete twice, Enter switch) and `/backend <name>` switches directly. Per-run override: `tuiai run -m <model>`.
 
 Migrating from termux-ai:
 
@@ -310,8 +327,20 @@ Open the HTML in any browser — it is self-contained (mermaid.js is cached loca
 
 - Workspace-scoped (anchored to the git root): auto-resume picks up the last session of the *current* workspace.
 - `tuiai run -S webproject` resumes or creates a named session.
-- `/sessions` in the TUI browses and loads past conversations; `/new` starts a fresh one.
+- `/sessions` in the TUI browses and loads past conversations; `/sessions <query>` searches them, and `d` twice deletes one. `/new` starts a fresh one.
 - History is stored in SQLite with FTS5 search at `~/.config/tuiai/tuiai.db` (mode `0600`).
+
+From the CLI:
+
+```bash
+tuiai sessions list
+tuiai sessions search "database migration"
+tuiai sessions rename <id> "new title"
+tuiai sessions delete <id>          # --yes to skip the prompt
+tuiai sessions export [id] --out session.md
+tuiai backup                        # VACUUM INTO; keeps the last 5
+tuiai usage                         # tokens by model
+```
 
 ## Configuration
 
@@ -341,13 +370,17 @@ Environment overrides:
 tuiai update   # GitHub Releases, SHA-256 verified against sha256sums.txt, atomic swap with .bak
 ```
 
+Uninstall with `./uninstall.sh`; add `--purge` to also delete config, history, backups, and skills.
+
 ## Development
 
 ```bash
-cargo test --workspace     # 59 tests: providers (mock SSE), agent loop, security matrix, MCP, markdown
+cargo test --workspace     # 76 tests: providers (mock SSE incl. Gemini), agent loop, security matrix, MCP, CLI, markdown
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 Crates: `tuiai-core` (protocol · backends · tools/sandbox · agent · store · mermaid) · `tuiai-tui` · `tuiai-server` (axum + MCP) · `tuiai` (CLI).
+
+Long-running checks live in [`docs/SOAK.md`](docs/SOAK.md).
 
 MIT.
