@@ -1,5 +1,7 @@
 mod run_cmd;
 mod skills_cmd;
+mod import_cmd;
+mod update_cmd;
 
 use clap::{Parser, Subcommand};
 
@@ -49,14 +51,25 @@ enum Command {
         out: Option<String>,
     },
     Import {
-        #[arg(long, help = "Path to termux-ai config.json (default: auto-detect)")]
+        #[arg(long, help = "Path to termux-ai config dir (default: ~/.config/termux-ai)")]
         from: Option<String>,
     },
     Update {},
+    Skills {
+        #[command(subcommand)]
+        cmd: Option<SkillsCmd>,
+    },
     Config {
         #[command(subcommand)]
         cmd: ConfigCmd,
     },
+}
+
+#[derive(Subcommand)]
+enum SkillsCmd {
+    List {},
+    Seed { #[arg(long)] force: bool },
+    Show { name: String },
 }
 
 #[derive(Subcommand)]
@@ -172,15 +185,73 @@ async fn async_main(cli: Cli) {
                 }
             }
         }
-        Some(Command::Mermaid { .. }) => {
-            println!("mermaid: arrives in phase 5");
+        Some(Command::Mermaid { file, out }) => {
+            let md = std::fs::read_to_string(&file).map_err(|e| format!("read {file}: {e}"));
+            match md {
+                Ok(md) => {
+                    let out = out.unwrap_or_else(|| format!("{}.html", file.trim_end_matches(".md")));
+                    match tuiai_core::mermaid::export_html(&md, std::path::Path::new(&out)).await {
+                        Ok(path) => {
+                            println!("diagrams written to {}", path.display());
+                            if tuiai_core::util::is_termux() {
+                                println!("open: termux-open {}", path.display());
+                            } else {
+                                println!("open: xdg-open {}", path.display());
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("{e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
         }
-        Some(Command::Import { .. }) => {
-            println!("import: arrives in phase 5");
-        }
-        Some(Command::Update {}) => {
-            println!("update: arrives in phase 5");
-        }
+        Some(Command::Import { from }) => match import_cmd::import_all(from) {
+            Ok(report) => {
+                println!("{report}");
+                println!("next: tuiai skills seed (bundled skills), then run tuiai");
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        },
+        Some(Command::Update {}) => match update_cmd::self_update().await {
+            Ok(msg) => println!("{msg}"),
+            Err(e) => {
+                eprintln!("update failed: {e}");
+                std::process::exit(1);
+            }
+        },
+        Some(Command::Skills { cmd }) => match cmd.unwrap_or(SkillsCmd::List {}) {
+            SkillsCmd::List {} => {
+                let skills = skills_cmd::list_skills();
+                if skills.is_empty() {
+                    println!("no skills installed — run: tuiai skills seed");
+                }
+                for s in skills {
+                    println!("{:<24} [{:<7}] {}", s.name, s.mode, s.description.chars().take(60).collect::<String>());
+                }
+            }
+            SkillsCmd::Seed { force } => {
+                let (seeded, skipped) = skills_cmd::seed_skills(force);
+                println!("seeded {seeded} skills (skipped {skipped} existing) into {}", tuiai_core::config::skills_dir().display());
+            }
+            SkillsCmd::Show { name } => match skills_cmd::load_skill(&name) {
+                Ok((n, body)) => {
+                    println!("# {n}\n\n{body}");
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            },
+        },
         Some(Command::Config { cmd }) => config_cmd(cmd).await,
     }
 }

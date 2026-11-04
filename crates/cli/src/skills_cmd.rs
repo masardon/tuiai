@@ -82,6 +82,26 @@ pub fn list_skills() -> Vec<Skill> {
     out
 }
 
+include!(concat!(env!("OUT_DIR"), "/bundled_skills.rs"));
+
+pub fn seed_skills(force: bool) -> (usize, usize) {
+    let dir = skills_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let mut seeded = 0;
+    let mut skipped = 0;
+    for (name, content) in bundled_skills() {
+        let target = dir.join(format!("{name}.md"));
+        if target.exists() && !force {
+            skipped += 1;
+            continue;
+        }
+        if std::fs::write(&target, content).is_ok() {
+            seeded += 1;
+        }
+    }
+    (seeded, skipped)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

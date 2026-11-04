@@ -1959,11 +1959,15 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 name = "tuiai"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "clap",
  "crossterm",
  "futures",
  "ratatui",
+ "reqwest",
+ "rusqlite",
  "serde_json",
+ "sha2",
  "tokio",
  "tuiai-core",
  "tuiai-server",

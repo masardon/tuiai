@@ -5,3 +5,4 @@ pub mod backend;
 pub mod tools;
 pub mod store;
 pub mod agent;
+pub mod mermaid;

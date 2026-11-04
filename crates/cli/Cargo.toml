@@ -18,6 +18,10 @@ serde_json = { workspace = true }
 futures = { workspace = true }
 crossterm = { workspace = true }
 ratatui = { workspace = true }
+rusqlite = { workspace = true }
+sha2 = { workspace = true }
+reqwest = { workspace = true }
+chrono = { workspace = true }
 
 [[test]]
 name = "cli_units"

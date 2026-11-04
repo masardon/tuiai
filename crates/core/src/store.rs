@@ -298,6 +298,20 @@ impl Store {
         res.unwrap_or_default()
     }
 
+    pub fn import_conv(&self, id: &str, title: &str, workspace: &str, tag: Option<&str>, model: &str, created: i64, updated: i64) {
+        let _ = self.conn.execute(
+            "INSERT OR IGNORE INTO conversations(id, title, workspace, tag, model, created, updated) VALUES (?,?,?,?,?,?,?)",
+            params![id, title, workspace, tag, model, created, updated],
+        );
+    }
+
+    pub fn import_msg(&self, conv: &str, role: &str, content: &str, ts: i64) {
+        let _ = self.conn.execute(
+            "INSERT INTO messages(conv_id, role, content, tool_json, ts) VALUES (?,?,?,NULL,?)",
+            params![conv, role, content, ts],
+        );
+    }
+
     pub fn backup(&self) -> Result<PathBuf, String> {
         let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
         let out = crate::config::config_dir().join(format!("backup-{ts}.db"));

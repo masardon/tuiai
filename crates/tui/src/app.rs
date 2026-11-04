@@ -36,6 +36,7 @@ pub struct App {
     pub spinner: usize,
     pub should_quit: bool,
     pub window: u64,
+    pub last_reply: Option<String>,
     pub backend_label: String,
     pub model_label: String,
     pub build_mode: bool,
@@ -68,6 +69,7 @@ impl App {
             spinner: 0,
             should_quit: false,
             window,
+            last_reply: None,
             backend_label,
             model_label,
             build_mode,
@@ -313,7 +315,16 @@ impl App {
                 }
             }
             "/mermaid" => {
-                self.push_system("[/mermaid: extract diagrams from the last reply — implemented in phase 5]");
+                let last = self.last_reply.clone().unwrap_or_default();
+                if last.is_empty() {
+                    self.push_system("[no reply yet to extract diagrams from]");
+                } else {
+                    let out = std::path::PathBuf::from("tuiai-diagrams.html");
+                    match tuiai_core::mermaid::export_html(&last, &out).await {
+                        Ok(p) => self.push_system(&format!("[diagrams → {} — open it in a browser]", p.display())),
+                        Err(e) => self.push_notice(Level::Error, &e),
+                    }
+                }
             }
             _ => self.push_notice(Level::Warn, &format!("unknown command {cmd} — /help")),
         }
