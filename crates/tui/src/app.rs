@@ -227,6 +227,7 @@ pub struct App {
     pub input_history: Vec<String>,
     pub history_idx: Option<usize>,
     pub scroll: u16,
+    pub follow: bool,
     pub popup: Popup,
     pub turn_active: bool,
     pub ev_rx: Option<mpsc::Receiver<AgentEvent>>,
@@ -261,6 +262,7 @@ impl App {
             input_history: vec![],
             history_idx: None,
             scroll: 0,
+            follow: true,
             popup: Popup::None,
             turn_active: false,
             ev_rx: None,
@@ -317,7 +319,26 @@ impl App {
         self.scroll_bottom_hint();
     }
 
-    fn scroll_bottom_hint(&mut self) {}
+    fn scroll_bottom_hint(&mut self) {
+        self.follow_bottom();
+    }
+
+    pub fn follow_bottom(&mut self) {
+        self.follow = true;
+        self.scroll = 0;
+    }
+
+    pub fn page_up(&mut self, n: u16) {
+        self.follow = false;
+        self.scroll = self.scroll.saturating_add(n);
+    }
+
+    pub fn page_down(&mut self, n: u16) {
+        self.scroll = self.scroll.saturating_sub(n);
+        if self.scroll == 0 {
+            self.follow = true;
+        }
+    }
 
     pub fn start_assistant(&mut self) {
         self.transcript.push(Line::styled(

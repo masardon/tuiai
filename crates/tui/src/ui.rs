@@ -66,6 +66,12 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 }
 
+pub fn skip_for(total: usize, from_bottom: u16, height: u16) -> u16 {
+    let max_skip = total.saturating_sub(height as usize);
+    let skip = max_skip.saturating_sub(from_bottom as usize);
+    skip.min(u16::MAX as usize) as u16
+}
+
 fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
     let (backend, model, build) = (&app.backend_label, &app.model_label, app.build_mode);
     let title = if app.turn_active {
@@ -73,6 +79,13 @@ fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
     } else {
         format!(" TuiAi · {backend}:{model} ")
     };
+    let inner_w = area.width.saturating_sub(2);
+    let inner_h = area.height.saturating_sub(2);
+    let from_bottom = if app.follow { 0 } else { app.scroll };
+    let total = Paragraph::new(app.transcript.clone())
+        .wrap(Wrap { trim: false })
+        .line_count(inner_w);
+    let skip = skip_for(total, from_bottom, inner_h);
     let para = Paragraph::new(app.transcript.clone())
         .block(
             Block::default()
@@ -93,7 +106,7 @@ fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
                 )),
         )
         .wrap(Wrap { trim: false })
-        .scroll((app.scroll, 0));
+        .scroll((skip, 0));
     f.render_widget(para, area);
 }
 
@@ -304,4 +317,18 @@ fn draw_confirm(f: &mut Frame, area: Rect, lines: &[String], selected: usize) {
         )
         .wrap(Wrap { trim: false });
     f.render_widget(para, rect);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::skip_for;
+
+    #[test]
+    fn skip_for_anchors_to_bottom() {
+        assert_eq!(skip_for(100, 0, 10), 90);
+        assert_eq!(skip_for(5, 0, 10), 0);
+        assert_eq!(skip_for(100, 20, 10), 70);
+        assert_eq!(skip_for(100, u16::MAX, 10), 0);
+        assert_eq!(skip_for(0, 0, 0), 0);
+    }
 }

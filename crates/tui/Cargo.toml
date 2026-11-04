@@ -8,6 +8,6 @@ license.workspace = true
 tuiai-core = { workspace = true }
 tokio = { workspace = true }
 crossterm = { workspace = true }
-ratatui = { workspace = true }
+ratatui = { workspace = true, features = ["unstable"] }
 futures = { workspace = true }
 serde_json = { workspace = true }

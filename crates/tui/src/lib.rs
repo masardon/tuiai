@@ -72,8 +72,8 @@ async fn event_loop(
                         }
                     }
                     Event::Mouse(m) => match m.kind {
-                        MouseEventKind::ScrollUp => { app.scroll = app.scroll.saturating_sub(3); }
-                        MouseEventKind::ScrollDown => { app.scroll = app.scroll.saturating_add(3); }
+                        MouseEventKind::ScrollUp => app.page_up(3),
+                        MouseEventKind::ScrollDown => app.page_down(3),
                         _ => {}
                     },
                     _ => {}
@@ -101,12 +101,12 @@ async fn handle_agent_event(app: &mut App, event: AgentEvent) {
         AgentEvent::TurnStart => {
             app.assistant_buf.clear();
             app.start_assistant();
-            app.scroll = u16::MAX;
+            app.follow_bottom();
         }
         AgentEvent::TextDelta { text } => {
             app.assistant_buf.push_str(&text);
             app.append_assistant(&text);
-            app.scroll = u16::MAX;
+            app.follow_bottom();
         }
         AgentEvent::ThinkingDelta { .. } => {
             app.streaming_note = Some("thinking…".into());
@@ -114,7 +114,7 @@ async fn handle_agent_event(app: &mut App, event: AgentEvent) {
         AgentEvent::ToolStart { name, preview, .. } => {
             app.push_tool(&name, &preview);
             app.streaming_note = Some(format!("{name}…"));
-            app.scroll = u16::MAX;
+            app.follow_bottom();
         }
         AgentEvent::ToolResult {
             ok, name, result, ..
@@ -153,7 +153,7 @@ async fn handle_agent_event(app: &mut App, event: AgentEvent) {
             app.ev_rx = None;
             app.confirm_tx = None;
             app.streaming_note = None;
-            app.scroll = u16::MAX;
+            app.follow_bottom();
         }
         AgentEvent::Fatal { message } => {
             app.push_notice(Level::Error, &message);
@@ -428,7 +428,7 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             } else {
                 app.start_turn(&text).await;
             }
-            app.scroll = u16::MAX;
+            app.follow_bottom();
         }
         KeyCode::Char(c) => app.input.push(c),
         KeyCode::Backspace => {
@@ -459,8 +459,8 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             app.input.pop();
         }
         KeyCode::Right => {}
-        KeyCode::PageUp => app.scroll = app.scroll.saturating_sub(20),
-        KeyCode::PageDown => app.scroll = app.scroll.saturating_add(20),
+        KeyCode::PageUp => app.page_up(20),
+        KeyCode::PageDown => app.page_down(20),
         KeyCode::Esc => app.popup = Popup::None,
         _ => {}
     }
