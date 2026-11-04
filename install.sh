@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="kabarbaik-xyz/tuiai"
+REPO="masardon/tuiai"
 BIN_DIR="${HOME}/.local/bin"
 BIN_PATH="${BIN_DIR}/tuiai"
 MARKER="# tuiai-path"

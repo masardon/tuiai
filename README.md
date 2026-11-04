@@ -20,11 +20,11 @@ A single-binary AI pair-programmer for your terminal — Rust, ratatui TUI, zero
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kabarbaik-xyz/tuiai/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/masardon/tuiai/main/install.sh | bash
 tuiai skills seed      # install the 40 bundled skills
 ```
 
-Or from source: `cargo install --git https://github.com/kabarbaik-xyz/tuiai` · Termux: `pkg install rust` first, or use the `aarch64-linux-android` release binary.
+Or from source: `cargo install --git https://github.com/masardon/tuiai` · Termux: `pkg install rust` first, or use the `aarch64-linux-android` release binary.
 
 ## Backends
 

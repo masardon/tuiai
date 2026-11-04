@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use tuiai_core::mermaid::sha256_hex;
 
-const REPO: &str = "kabarbaik-xyz/tuiai";
+const REPO: &str = "masardon/tuiai";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn platform_asset() -> &'static str {

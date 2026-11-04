@@ -114,7 +114,7 @@ impl SafeClient {
             }
             rb = rb.header(
                 reqwest::header::USER_AGENT,
-                "TuiAi/0.1 (+https://github.com/kabarbaik-xyz/tuiai)",
+                "TuiAi/0.1 (+https://github.com/masardon/tuiai)",
             );
             let resp = rb
                 .send()
