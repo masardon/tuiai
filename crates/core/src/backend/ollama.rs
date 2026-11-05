@@ -513,9 +513,72 @@ pub fn parse_tags(body: &str) -> Vec<String> {
     names
 }
 
+pub fn parse_library(html: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = html;
+    while let Some(i) = rest.find("/library/") {
+        rest = &rest[i + "/library/".len()..];
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            .collect();
+        let name = name.trim_end_matches(['.', '_', '-']).to_string();
+        if !name.is_empty() && name.len() <= 64 && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+pub async fn library_catalog() -> Result<Vec<String>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get("https://ollama.com/library")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    let html = resp.text().await.map_err(|e| e.to_string())?;
+    let models = parse_library(&html);
+    if models.is_empty() {
+        Err("empty catalog".to_string())
+    } else {
+        Ok(models)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_tags;
+    use super::{parse_library, parse_tags};
+
+    #[test]
+    fn parse_library_names_dedup_and_terminators() {
+        let html = r#"<a href="/library/qwen3.6">qwen3.6</a>
+            <a href="/library/llama3.2">llama3.2</a>
+            <a href="/library/qwen3.6">dup</a>
+            <a href="/library/gpt-oss">gpt-oss</a>
+            <a href="https://ollama.com/library/deepseek-v4.1-flash">x</a>"#;
+        assert_eq!(
+            parse_library(html),
+            vec![
+                "qwen3.6".to_string(),
+                "llama3.2".to_string(),
+                "gpt-oss".to_string(),
+                "deepseek-v4.1-flash".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_library_ignores_empty() {
+        assert_eq!(parse_library(""), Vec::<String>::new());
+        assert_eq!(parse_library("/library/ /library/"), Vec::<String>::new());
+    }
 
     #[test]
     fn parse_tags_names_sorted() {
