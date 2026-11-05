@@ -242,6 +242,45 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             }
             return false;
         }
+        Popup::Skills { items, selected } => {
+            let len = items.len();
+            match key.code {
+                KeyCode::Esc => app.popup = Popup::None,
+                KeyCode::Up => *selected = selected.saturating_sub(1),
+                KeyCode::Down => *selected = (*selected + 1).min(len.saturating_sub(1)),
+                KeyCode::Enter => {
+                    if let Some(row) = items.get(*selected).cloned() {
+                        app.toggle_skill(&row.name).await;
+                    }
+                }
+                KeyCode::Char('p') | KeyCode::Char('P') => {
+                    if let Some(row) = items.get(*selected).cloned() {
+                        app.preview_skill(&row.name);
+                    }
+                }
+                KeyCode::Char('s') | KeyCode::Char('S') => {
+                    app.seed_skills().await;
+                }
+                _ => {}
+            }
+            return false;
+        }
+        Popup::SkillPreview { name, scroll, .. } => {
+            match key.code {
+                KeyCode::Esc => app.open_skills().await,
+                KeyCode::Up => *scroll = scroll.saturating_sub(1),
+                KeyCode::Down => *scroll = scroll.saturating_add(1),
+                KeyCode::PageUp => *scroll = scroll.saturating_sub(10),
+                KeyCode::PageDown => *scroll = scroll.saturating_add(10),
+                KeyCode::Char('t') | KeyCode::Char('T') => {
+                    let n = name.clone();
+                    app.toggle_skill(&n).await;
+                    app.open_skills().await;
+                }
+                _ => {}
+            }
+            return false;
+        }
         Popup::Sessions {
             items,
             ids,

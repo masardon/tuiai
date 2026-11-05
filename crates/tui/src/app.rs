@@ -31,6 +31,15 @@ pub enum Popup {
         items: Vec<String>,
         selected: usize,
     },
+    Skills {
+        items: Vec<SkillRow>,
+        selected: usize,
+    },
+    SkillPreview {
+        name: String,
+        body: String,
+        scroll: u16,
+    },
     Sessions {
         items: Vec<String>,
         ids: Vec<String>,
@@ -42,6 +51,28 @@ pub enum Popup {
         lines: Vec<String>,
         selected: usize,
     },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillRow {
+    pub name: String,
+    pub description: String,
+    pub active: bool,
+}
+
+pub fn skill_rows(skills: &[tuiai_core::skills::Skill], active: &[String]) -> Vec<SkillRow> {
+    skills
+        .iter()
+        .map(|s| SkillRow {
+            name: s.name.clone(),
+            description: if s.description.is_empty() {
+                s.mode.clone()
+            } else {
+                s.description.clone()
+            },
+            active: active.iter().any(|a| a == &s.name),
+        })
+        .collect()
 }
 
 pub struct HelpItem {
@@ -69,6 +100,11 @@ pub const HELP_ITEMS: &[HelpItem] = &[
     HelpItem {
         command: "/model",
         desc: "pick model (arg: set directly)",
+        prefill: false,
+    },
+    HelpItem {
+        command: "/skills",
+        desc: "toggle skills for this session",
         prefill: false,
     },
     HelpItem {
@@ -255,6 +291,7 @@ pub struct App {
     pub msg_count: usize,
     pub activity: Vec<ActivityItem>,
     pub turn_started: Option<std::time::Instant>,
+    pub skill_names: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -318,6 +355,7 @@ impl App {
             msg_count,
             activity: vec![],
             turn_started: None,
+            skill_names: vec![],
         };
         app.push_system("TuiAi — /help for commands · Ctrl+T toggles Build/Plan · Ctrl+C cancels a turn (twice to quit)");
         app
@@ -331,6 +369,88 @@ impl App {
             self.totals = g.totals;
             self.msg_count = g.messages.len();
             self.compact_at = g.cfg.compact_at;
+            self.skill_names = g.session_skills.iter().map(|(n, _)| n.clone()).collect();
+        }
+    }
+
+    pub async fn open_skills(&mut self) {
+        let actives: Vec<String> = {
+            let g = self.agent.lock().await;
+            g.session_skills.iter().map(|(n, _)| n.clone()).collect()
+        };
+        let rows = skill_rows(&tuiai_core::skills::list_skills(), &actives);
+        if rows.is_empty() {
+            self.push_system(
+                "[no skills — press s in /skills to seed, or edit ~/.config/tuiai/skills/]",
+            );
+            return;
+        }
+        self.popup = Popup::Skills {
+            items: rows,
+            selected: 0,
+        };
+    }
+
+    pub async fn toggle_skill(&mut self, name: &str) {
+        if !tuiai_core::skills::valid_name(name) {
+            self.push_notice(Level::Error, &format!("invalid skill name '{name}'"));
+            return;
+        }
+        enum Outcome {
+            On,
+            Off,
+            Failed(String),
+        }
+        let outcome = {
+            let mut g = self.agent.lock().await;
+            let res = if let Some(pos) = g.session_skills.iter().position(|(n, _)| n == name) {
+                g.session_skills.remove(pos);
+                Outcome::Off
+            } else {
+                match tuiai_core::skills::load_skill(name) {
+                    Ok((n, body)) => {
+                        g.session_skills.push((n, body));
+                        Outcome::On
+                    }
+                    Err(e) => Outcome::Failed(e),
+                }
+            };
+            self.skill_names = g.session_skills.iter().map(|(n, _)| n.clone()).collect();
+            res
+        };
+        match outcome {
+            Outcome::On => self.push_system(&format!("[skill on: {name}]")),
+            Outcome::Off => self.push_system(&format!("[skill off: {name}]")),
+            Outcome::Failed(e) => {
+                self.push_notice(Level::Error, &format!("skill '{name}': {e}"));
+                return;
+            }
+        }
+        if let Popup::Skills { items, .. } = &mut self.popup {
+            for row in items.iter_mut() {
+                row.active = self.skill_names.iter().any(|a| a == &row.name);
+            }
+        }
+    }
+
+    pub async fn seed_skills(&mut self) {
+        let (seeded, skipped) = tuiai_core::skills::seed_skills(false);
+        self.push_system(&format!(
+            "[seeded {seeded} skills (skipped {skipped} existing)]"
+        ));
+        self.open_skills().await;
+    }
+
+    pub fn preview_skill(&mut self, name: &str) {
+        match tuiai_core::skills::load_skill(name) {
+            Ok((_, body)) => {
+                self.popup = Popup::SkillPreview {
+                    name: name.to_string(),
+                    body,
+                    scroll: 0,
+                }
+            }
+            Err(e) => self.push_notice(Level::Error, &format!("skill '{name}': {e}")),
         }
     }
 
@@ -666,6 +786,13 @@ impl App {
                     if outcome {
                         self.push_system(&format!("[model → {name}]"));
                     }
+                }
+            }
+            "/skills" => {
+                if rest.trim().is_empty() {
+                    self.open_skills().await;
+                } else {
+                    self.toggle_skill(rest.trim()).await;
                 }
             }
             "/backend" => {
@@ -1020,6 +1147,23 @@ mod tests {
         let form = BackendForm::for_existing("gem", &p);
         assert_eq!(form.preset_label(), "gemini");
         assert_eq!(form.name, "gem");
+    }
+
+    #[test]
+    fn skill_rows_mark_active() {
+        let mk = |name: &str, desc: &str| tuiai_core::skills::Skill {
+            name: name.into(),
+            description: desc.into(),
+            mode: "once".into(),
+            body: String::new(),
+        };
+        let skills = vec![mk("review", "Review code"), mk("reverse-engineer", "RE")];
+        let active = vec!["review".to_string()];
+        let rows = skill_rows(&skills, &active);
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].active);
+        assert!(!rows[1].active);
+        assert_eq!(rows[1].description, "RE");
     }
 
     #[test]

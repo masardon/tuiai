@@ -114,6 +114,7 @@ impl Agent {
         self.conv_id = Some(id);
         self.messages.clear();
         self.auto_approve_turn = false;
+        self.session_skills.clear();
         self.todos.lock().unwrap().clear();
     }
 

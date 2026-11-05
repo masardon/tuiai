@@ -59,6 +59,17 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             items,
             *selected,
         ),
+        Popup::Skills { items, selected } => {
+            let title = if items.is_empty() {
+                " skills (empty — s seeds the bundled set, Esc) "
+            } else {
+                " skills (Enter toggle · p preview · s seed · Esc) "
+            };
+            draw_skills(f, f.area(), title, items, *selected)
+        }
+        Popup::SkillPreview { name, body, scroll } => {
+            draw_skill_preview(f, f.area(), name, body, *scroll)
+        }
         Popup::Sessions {
             items,
             selected,
@@ -230,6 +241,13 @@ fn draw_sidebar(f: &mut Frame, app: &App, area: Rect) {
         if app.build_mode { "BUILD" } else { "plan" },
         app.msg_count
     )));
+    if !app.skill_names.is_empty() {
+        let list = app.skill_names.join(", ");
+        lines.push(Line::from(vec![
+            Span::styled(" ✦ ", Style::default().fg(Color::Green)),
+            Span::styled(list, Style::default().fg(Color::Green)),
+        ]));
+    }
     if let Some(t) = app.turn_started {
         lines.push(Line::styled(
             format!(" ⏱ {} running", fmt_elapsed(t.elapsed())),
@@ -447,6 +465,80 @@ fn draw_backend_form(
                 .border_style(Style::default().fg(Color::Yellow)),
         )
         .wrap(Wrap { trim: false });
+    f.render_widget(para, rect);
+}
+
+fn draw_skills(
+    f: &mut Frame,
+    area: Rect,
+    title: &str,
+    rows: &[crate::app::SkillRow],
+    selected: usize,
+) {
+    let rect = centered(area, 70, 60);
+    f.render_widget(Clear, rect);
+    let inner_w = rect.width.saturating_sub(2) as usize;
+    let mut state = ListState::default();
+    state.select(Some(selected));
+    let items: Vec<ListItem> = rows
+        .iter()
+        .map(|r| {
+            let mark = if r.active { "*" } else { " " };
+            let mark_style = if r.active {
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::DarkGray)
+            };
+            let name_style = if r.active {
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::Reset)
+            };
+            let desc_budget = inner_w.saturating_sub(r.name.chars().count() + 8);
+            let desc: String = r.description.chars().take(desc_budget).collect();
+            ListItem::new(Line::from(vec![
+                Span::styled(format!("{mark} "), mark_style),
+                Span::styled(r.name.clone(), name_style),
+                Span::styled(format!(" — {desc}"), Style::default().fg(Color::DarkGray)),
+            ]))
+        })
+        .collect();
+    let list = List::new(items)
+        .block(Block::default().borders(Borders::ALL).title(title))
+        .highlight_style(
+            Style::default()
+                .bg(Color::DarkGray)
+                .add_modifier(Modifier::BOLD),
+        );
+    f.render_stateful_widget(list, rect, &mut state);
+}
+
+fn draw_skill_preview(f: &mut Frame, area: Rect, name: &str, body: &str, scroll: u16) {
+    let rect = centered(area, 80, 70);
+    f.render_widget(Clear, rect);
+    let lines: Vec<Line> = body
+        .lines()
+        .map(|l| Line::styled(l.to_string(), Style::default()))
+        .collect();
+    let para = Paragraph::new(lines)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(Span::styled(
+                    format!(" skill: {name} "),
+                    Style::default().fg(Color::Cyan),
+                ))
+                .title_bottom(Span::styled(
+                    " ↑↓/PgUp/PgDn scroll · t toggle · Esc back ",
+                    Style::default().fg(Color::DarkGray),
+                ))
+                .border_style(Style::default().fg(Color::Yellow)),
+        )
+        .scroll((scroll, 0));
     f.render_widget(para, rect);
 }
 
