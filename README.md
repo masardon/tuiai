@@ -124,7 +124,7 @@ In popups: `↑`/`↓` move, `Enter` select, `Esc` close. In the confirmation mo
 | `/copy` | Copy the last reply (OSC52 / `wl-copy` / `xclip` / `xsel`) |
 | `/rename <title>` | Rename the current session |
 | `/export [file]` | Export the current session as Markdown |
-| `/model` | Pick a model from the provider catalog |
+| `/model` | Pick a model from the provider catalog (Ollama: start/stop/pull/delete manager) |
 | `/model <name>` | Set the model directly |
 | `/skills` | Toggle skills for this session (`*` marks active; `p` preview, `s` seed) |
 | `/backend` | Manage backends (`a` add, `e` edit, `d` delete, Enter switch) |
@@ -259,6 +259,8 @@ tuiai ollama status
 tuiai ollama pull qwen2.5:3b
 tuiai config set backends.ollama.model qwen2.5:3b
 ```
+
+In the TUI, **`/model` becomes an Ollama manager** while the active backend is Ollama: it lists installed models, shows server state, and sets the model with Enter. Keys: `s` start · `x` stop · `p` pull (type a model name, progress inline) · `d` delete twice (refuses the active model) · `r` refresh · Esc close. Pull auto-starts the server if it isn't running.
 
 Add a provider from a curated preset:
 
@@ -414,7 +416,7 @@ Uninstall with `./uninstall.sh`; add `--purge` to also delete config, history, b
 ## Development
 
 ```bash
-cargo test --workspace     # 104 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
+cargo test --workspace     # 106 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 

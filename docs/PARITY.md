@@ -15,7 +15,7 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 - [x] Empty-response guard (message_start-only / usage-only streams are transient errors — locked by tests)
 - [x] Usage accounting per model + per session; context-window registry + pricing table
 - [x] Model catalogs (Ollama /api/tags, OpenAI /v1/models, Anthropic /v1/models)
-- [x] Ollama server manager: start/stop/status/pull (PID file + /proc cmdline verification before kill — fixes the Python PID-reuse bug)
+- [x] Ollama server manager: start/stop/status/pull/list/delete (PID file + /proc cmdline verification before kill — fixes the Python PID-reuse bug); TUI `/model` popup exposes all of it (inline pull progress, active-model delete guard)
 
 ### Tools & sandbox (13)
 - [x] read_file (paged, sensitive-path deny with .env-component semantics — no .environment-setup.md false positives)
