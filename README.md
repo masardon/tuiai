@@ -86,7 +86,12 @@ Add `--tools true` to allow edits, `-y` to auto-approve, `-j` for JSON-lines, `-
 |---|---|
 | `Enter` | Send the prompt |
 | `Ctrl+J` | Insert a newline (multi-line prompt) |
-| `↑` / `↓` | Cycle prompt history |
+| `↑` / `↓` | Cycle prompt history (move the caret when the input is multi-line) |
+| `←` / `→` | Move the input caret |
+| `Ctrl+←` / `Ctrl+→` | Jump a word in the input |
+| `Home` / `End` | Jump to line start / end |
+| `Delete` / `Backspace` | Delete forward / backward |
+| `Ctrl+W` / `Ctrl+U` | Delete word before caret / clear the input |
 | `PgUp` / `PgDn` | Scroll the transcript |
 | `F2` | Toggle the todo/info sidebar (80/20 split) |
 | `Ctrl+T` | Toggle **BUILD** / **PLAN** mode |
@@ -95,7 +100,7 @@ Add `--tools true` to allow edits, `-y` to auto-approve, `-j` for JSON-lines, `-
 | `Ctrl+D` | Quit |
 | `Esc` | Close a popup |
 
-In popups: `↑`/`↓` move, `Enter` select, `Esc` close. In the confirmation modal: `y` / `a` / `n` as described above. While the TUI runs, the terminal tab is titled **TuiAi** (the previous tab name is restored on exit), so it stands out in multi-tab terminals.
+In popups: `↑`/`↓` move, `Enter` select, `Esc` close. In the confirmation modal: `y` / `a` / `n` as described above. Multi-line **paste** lands in the input as editable text (bracketed paste) — one deliberate `Enter` sends it. While the TUI runs, the terminal tab is titled **TuiAi** (the previous tab name is restored on exit), so it stands out in multi-tab terminals.
 
 ### Sidebar
 
@@ -404,7 +409,7 @@ Uninstall with `./uninstall.sh`; add `--purge` to also delete config, history, b
 ## Development
 
 ```bash
-cargo test --workspace     # 88 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, markdown, TUI helpers
+cargo test --workspace     # 102 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 

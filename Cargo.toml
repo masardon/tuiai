@@ -23,7 +23,7 @@ uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10"
 rand = "0.8"
 ratatui = "0.29"
-crossterm = { version = "0.28", features = ["event-stream"] }
+crossterm = { version = "0.28", features = ["event-stream", "bracketed-paste"] }
 axum = "0.7"
 async-stream = "0.3"
 tokio-stream = "0.1"

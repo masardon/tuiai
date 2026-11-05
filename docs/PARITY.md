@@ -46,6 +46,7 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 
 ### Surfaces
 - [x] TUI (ratatui): markdown+mermaid rendering, streaming transcript, tool steps, confirm modal (scrollable full args), model/sessions popups, status bar (BUILD/plan, backend:model, usage), input history, multi-line (Ctrl+J), mouse scroll, Ctrl+T, Ctrl+C cancel-then-exit
+- [x] Cursor-aware input editor (←/→/Home/End/Delete, Ctrl+←/→ word jump, Ctrl+W/Ctrl+U, context-aware ↑/↓) + bracketed paste — multi-line pastes edit in the buffer instead of auto-submitting per line (fixed ← acting as backspace)
 - [x] Rich markdown: fixed double-render bug (streaming now re-parses the full assistant buffer), heading bars, framed code blocks on dark bg, aligned tables, task lists ☐/☑, nested lists, `~~strike~~`, `_italic_`, styled links, airy block spacing, reply close marker └─
 - [x] TUI backend manager (list/add/edit/delete, preset picker, masked keys), actionable help (Enter runs commands), session search/delete, `/copy` + Ctrl+Y (OSC52 or native clipboard tools), `/rename`, `/export`
 - [x] TUI todo/info sidebar (80/20 split, F2 or /sidebar): context tokens + % bar vs model window, model-managed checklist via `todo_write` tool (`Todos` event), per-turn tool activity, backend/model/mode/elapsed — fixed the blank-transcript scroll bug (u16::MAX overshoot) with true bottom-anchored scrolling and corrected PgUp/PgDn/wheel direction

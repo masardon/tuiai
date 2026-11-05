@@ -1,4 +1,5 @@
 mod app;
+mod input;
 mod markdown;
 mod ui;
 
@@ -35,7 +36,8 @@ fn setup() -> std::io::Result<Terminal<CrosstermBackend<std::io::Stdout>>> {
         std::io::stdout(),
         crossterm::terminal::SetTitle("TuiAi"),
         crossterm::terminal::EnterAlternateScreen,
-        crossterm::event::EnableMouseCapture
+        crossterm::event::EnableMouseCapture,
+        crossterm::event::EnableBracketedPaste
     )?;
     let backend = CrosstermBackend::new(std::io::stdout());
     Terminal::new(backend)
@@ -45,6 +47,7 @@ fn restore(mut terminal: Terminal<CrosstermBackend<std::io::Stdout>>) -> std::io
     crossterm::execute!(
         std::io::stdout(),
         crossterm::event::DisableMouseCapture,
+        crossterm::event::DisableBracketedPaste,
         crossterm::terminal::LeaveAlternateScreen
     )?;
     {
@@ -92,6 +95,10 @@ async fn event_loop(
                         MouseEventKind::ScrollDown => app.page_down(3),
                         _ => {}
                     },
+                    Event::Paste(data) => {
+                        let normalized = data.replace("\r\n", "\n").replace('\r', "\n");
+                        app.input.insert_str(&normalized);
+                    }
                     _ => {}
                 }
             }
@@ -291,7 +298,7 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                     let prefill = item.prefill;
                     app.popup = Popup::None;
                     if prefill {
-                        app.input = format!("{command} ");
+                        app.input.set_text(format!("{command} "));
                     } else {
                         app.handle_command(command).await;
                     }
@@ -417,7 +424,11 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                 };
                 app.push_system(if on { "[BUILD mode]" } else { "[PLAN mode]" });
             }
-            KeyCode::Char('j') | KeyCode::Char('J') => app.input.push('\n'),
+            KeyCode::Char('j') | KeyCode::Char('J') => app.input.insert_char('\n'),
+            KeyCode::Char('w') | KeyCode::Char('W') => app.input.delete_word_back(),
+            KeyCode::Char('u') | KeyCode::Char('U') => app.input.clear(),
+            KeyCode::Left => app.input.move_word_left(),
+            KeyCode::Right => app.input.move_word_right(),
             KeyCode::Char('c') | KeyCode::Char('C') => {
                 if app.turn_active {
                     let stop = app.agent.lock().await.stop.clone();
@@ -443,8 +454,8 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
 
     match key.code {
         KeyCode::Enter => {
-            let text = app.input.trim().to_string();
-            app.input_history.push(app.input.clone());
+            let text = app.input.text.trim().to_string();
+            app.input_history.push(app.input.text.clone());
             app.history_idx = None;
             app.input.clear();
             if text.is_empty() {
@@ -457,35 +468,35 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             }
             app.follow_bottom();
         }
-        KeyCode::Char(c) => app.input.push(c),
+        KeyCode::Char(c) => app.input.insert_char(c),
         KeyCode::Backspace => {
-            app.input.pop();
+            app.input.backspace();
         }
+        KeyCode::Delete => {
+            app.input.delete();
+        }
+        KeyCode::Home => app.input.home(),
+        KeyCode::End => app.input.end(),
         KeyCode::Up => {
-            if !app.input_history.is_empty() {
-                let idx = app
-                    .history_idx
-                    .map(|i| i.saturating_sub(1))
-                    .unwrap_or(app.input_history.len().saturating_sub(1));
-                app.history_idx = Some(idx);
-                app.input = app.input_history[idx].clone();
+            if app.input.is_single_line() {
+                history_up(app);
+            } else {
+                app.input.move_up();
             }
         }
         KeyCode::Down => {
-            if let Some(idx) = app.history_idx {
-                if idx + 1 < app.input_history.len() {
-                    app.history_idx = Some(idx + 1);
-                    app.input = app.input_history[idx + 1].clone();
-                } else {
-                    app.history_idx = None;
-                    app.input.clear();
-                }
+            if app.input.is_single_line() {
+                history_down(app);
+            } else {
+                app.input.move_down();
             }
         }
         KeyCode::Left => {
-            app.input.pop();
+            app.input.move_left();
         }
-        KeyCode::Right => {}
+        KeyCode::Right => {
+            app.input.move_right();
+        }
         KeyCode::F(2) => {
             app.sidebar = !app.sidebar;
             app.agent.lock().await.cfg.sidebar = app.sidebar;
@@ -496,4 +507,28 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
         _ => {}
     }
     false
+}
+
+fn history_up(app: &mut App) {
+    if app.input_history.is_empty() {
+        return;
+    }
+    let idx = app
+        .history_idx
+        .map(|i| i.saturating_sub(1))
+        .unwrap_or(app.input_history.len().saturating_sub(1));
+    app.history_idx = Some(idx);
+    app.input.set_text(app.input_history[idx].clone());
+}
+
+fn history_down(app: &mut App) {
+    if let Some(idx) = app.history_idx {
+        if idx + 1 < app.input_history.len() {
+            app.history_idx = Some(idx + 1);
+            app.input.set_text(app.input_history[idx + 1].clone());
+        } else {
+            app.history_idx = None;
+            app.input.clear();
+        }
+    }
 }

@@ -228,7 +228,7 @@ impl BackendForm {
 pub struct App {
     pub agent: Arc<tokio::sync::Mutex<Agent>>,
     pub transcript: Vec<Line<'static>>,
-    pub input: String,
+    pub input: crate::input::Input,
     pub input_history: Vec<String>,
     pub history_idx: Option<usize>,
     pub scroll: u16,
@@ -291,7 +291,7 @@ impl App {
         let mut app = App {
             agent: Arc::new(tokio::sync::Mutex::new(agent)),
             transcript: vec![],
-            input: String::new(),
+            input: crate::input::Input::new(),
             input_history: vec![],
             history_idx: None,
             scroll: 0,
