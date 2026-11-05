@@ -530,6 +530,106 @@ pub fn parse_library(html: &str) -> Vec<String> {
     out
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct LibraryTag {
+    pub tag: String,
+    pub size: Option<String>,
+}
+
+fn is_size(s: &str) -> bool {
+    s.split(" - ").all(|part| {
+        let p = part.trim();
+        match p.strip_suffix("GB").or_else(|| p.strip_suffix("MB")) {
+            Some(num) => {
+                let num = num.trim();
+                !num.is_empty() && num.chars().all(|c| c.is_ascii_digit() || c == '.')
+            }
+            None => false,
+        }
+    })
+}
+
+fn tag_sizes(block: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = block;
+    while let Some(i) = rest.find("class=\"col-span-2 text-neutral-500 text-[13px]") {
+        let after = &rest[i..];
+        let Some(gt) = after.find('>') else { break };
+        let content = &after[gt + 1..];
+        if let Some(lt) = content.find('<') {
+            out.push(content[..lt].trim().to_string());
+        }
+        rest = &after[gt + 1..];
+    }
+    out
+}
+
+pub fn parse_library_tags(html: &str, model: &str) -> Vec<LibraryTag> {
+    let needle = format!("/library/{model}:");
+    let mut out: Vec<LibraryTag> = Vec::new();
+    if html.contains("class=\"group px-4 py-3\"") {
+        for block in html.split("class=\"group px-4 py-3\"") {
+            let Some(i) = block.find(&needle) else {
+                continue;
+            };
+            let tag: String = block[i + needle.len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+                .collect();
+            let tag = tag.trim_end_matches(['.', '_', '-']).to_string();
+            if tag.is_empty() || out.iter().any(|t| t.tag == tag) {
+                continue;
+            }
+            let size = tag_sizes(block).into_iter().find(|v| is_size(v));
+            out.push(LibraryTag { tag, size });
+        }
+    }
+    if out.is_empty() {
+        let mut rest = html;
+        while let Some(i) = rest.find(&needle) {
+            rest = &rest[i + needle.len()..];
+            let tag: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+                .collect();
+            let tag = tag.trim_end_matches(['.', '_', '-']).to_string();
+            if !tag.is_empty() && !out.iter().any(|t| t.tag == tag) {
+                out.push(LibraryTag { tag, size: None });
+            }
+        }
+    }
+    out
+}
+
+pub async fn library_tags(model: &str) -> Result<Vec<LibraryTag>, String> {
+    if model.is_empty()
+        || !model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        return Err("invalid model name".to_string());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(format!("https://ollama.com/library/{model}/tags"))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    let html = resp.text().await.map_err(|e| e.to_string())?;
+    let tags = parse_library_tags(&html, model);
+    if tags.is_empty() {
+        Err("no tags found".to_string())
+    } else {
+        Ok(tags)
+    }
+}
+
 pub async fn library_catalog() -> Result<Vec<String>, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -554,7 +654,7 @@ pub async fn library_catalog() -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_library, parse_tags};
+    use super::{parse_library, parse_library_tags, parse_tags, LibraryTag};
 
     #[test]
     fn parse_library_names_dedup_and_terminators() {
@@ -578,6 +678,66 @@ mod tests {
     fn parse_library_ignores_empty() {
         assert_eq!(parse_library(""), Vec::<String>::new());
         assert_eq!(parse_library("/library/ /library/"), Vec::<String>::new());
+    }
+
+    fn tag_block(tag: &str, size: &str, ctx: &str) -> String {
+        format!(
+            r#"<div class="group px-4 py-3">
+                <a href="/library/nemotron-3-nano:{tag}">
+                  <span>nemotron-3-nano:{tag}</span>
+                </a>
+                <p class="col-span-2 text-neutral-500 text-[13px]">{size}</p>
+                <p class="col-span-2 text-neutral-500 text-[13px]">{ctx}</p>
+              </div>"#
+        )
+    }
+
+    #[test]
+    fn parse_library_tags_sizes_and_ranges() {
+        let html = format!(
+            "{}{}{}{}",
+            tag_block("latest", "18GB - 24GB", "1M"),
+            tag_block("4b", "2.8GB - 2.9GB", "256K"),
+            tag_block("30b-cloud", "", "1M"),
+            tag_block("4b", "2.8GB", "256K"),
+        );
+        assert_eq!(
+            parse_library_tags(&html, "nemotron-3-nano"),
+            vec![
+                LibraryTag {
+                    tag: "latest".into(),
+                    size: Some("18GB - 24GB".into())
+                },
+                LibraryTag {
+                    tag: "4b".into(),
+                    size: Some("2.8GB - 2.9GB".into())
+                },
+                LibraryTag {
+                    tag: "30b-cloud".into(),
+                    size: None
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_library_tags_falls_back_to_links() {
+        let html = r#"<a href="/library/qwen3.6:8b">qwen3.6:8b</a>
+            <a href="/library/qwen3.6:2b">qwen3.6:2b</a>
+            <a href="/library/qwen3.6:8b">dup</a>"#;
+        assert_eq!(
+            parse_library_tags(html, "qwen3.6"),
+            vec![
+                LibraryTag {
+                    tag: "8b".into(),
+                    size: None
+                },
+                LibraryTag {
+                    tag: "2b".into(),
+                    size: None
+                },
+            ]
+        );
     }
 
     #[test]
