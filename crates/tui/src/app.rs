@@ -395,12 +395,6 @@ impl App {
             g.session_skills.iter().map(|(n, _)| n.clone()).collect()
         };
         let rows = skill_rows(&tuiai_core::skills::list_skills(), &actives);
-        if rows.is_empty() {
-            self.push_system(
-                "[no skills — press s in /skills to seed, or edit ~/.config/tuiai/skills/]",
-            );
-            return;
-        }
         self.popup = Popup::Skills {
             items: rows,
             selected: 0,
