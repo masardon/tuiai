@@ -262,7 +262,7 @@ tuiai config set backends.ollama.model qwen2.5:3b
 
 In the TUI, **`/model` becomes an Ollama manager** while the active backend is Ollama: it lists installed models, shows server state, and sets the model with Enter. Keys: `s` start · `x` stop · `p` browse & pull · `d` delete twice (refuses the active model) · `r` refresh · Esc close. Pull auto-starts the server if it isn't running.
 
-`p` opens the pull picker with the full model catalog from `ollama.com/library` (~270 models, fetched on first use and cached for the session). Type to filter, Enter pulls the selected model; if the catalog is unavailable, typing a name and pressing Enter pulls it directly. Progress shows inline in the manager while it downloads.
+`p` opens the pull picker with the full model catalog from `ollama.com/library` (~270 models, fetched on first use and cached for the session). Type to filter, Enter shows that model's **variants with their download sizes** (e.g. `nemotron-3-nano:4b` 2.8GB vs `:30b` 18–24GB), then Enter pulls the selected one. If the catalog is unavailable, typing a name and pressing Enter pulls it directly. Progress shows inline in the manager while it downloads.
 
 Ollama itself only exposes *installed* models via `/api/tags` and has no complete "all models" API, so the picker reads the public library page as a catalog.
 
@@ -420,7 +420,7 @@ Uninstall with `./uninstall.sh`; add `--purge` to also delete config, history, b
 ## Development
 
 ```bash
-cargo test --workspace     # 109 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
+cargo test --workspace     # 112 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
