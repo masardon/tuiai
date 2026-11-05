@@ -10,7 +10,7 @@ use tuiai_core::protocol::{AgentEvent, ConfirmDecision, Level};
 
 use crate::markdown;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum Popup {
     None,
     Help {
@@ -30,6 +30,12 @@ pub enum Popup {
     Models {
         items: Vec<String>,
         selected: usize,
+    },
+    OllamaModels {
+        state: std::sync::Arc<std::sync::Mutex<OllamaPanel>>,
+        selected: usize,
+        delete_armed: bool,
+        pull_input: Option<String>,
     },
     Skills {
         items: Vec<SkillRow>,
@@ -58,6 +64,14 @@ pub struct SkillRow {
     pub name: String,
     pub description: String,
     pub active: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct OllamaPanel {
+    pub running: Option<bool>,
+    pub models: Vec<String>,
+    pub pull: Option<String>,
+    pub notice: Option<String>,
 }
 
 pub fn skill_rows(skills: &[tuiai_core::skills::Skill], active: &[String]) -> Vec<SkillRow> {
@@ -99,7 +113,7 @@ pub const HELP_ITEMS: &[HelpItem] = &[
     },
     HelpItem {
         command: "/model",
-        desc: "pick model (arg: set directly)",
+        desc: "pick model (arg: set directly; ollama: s/x/p/d manage)",
         prefill: false,
     },
     HelpItem {
@@ -292,6 +306,7 @@ pub struct App {
     pub activity: Vec<ActivityItem>,
     pub turn_started: Option<std::time::Instant>,
     pub skill_names: Vec<String>,
+    pub ollama: std::sync::Arc<std::sync::Mutex<OllamaPanel>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -356,6 +371,7 @@ impl App {
             activity: vec![],
             turn_started: None,
             skill_names: vec![],
+            ollama: std::sync::Arc::new(std::sync::Mutex::new(OllamaPanel::default())),
         };
         app.push_system("TuiAi — /help for commands · Ctrl+T toggles Build/Plan · Ctrl+C cancels a turn (twice to quit)");
         app
@@ -452,6 +468,105 @@ impl App {
             }
             Err(e) => self.push_notice(Level::Error, &format!("skill '{name}': {e}")),
         }
+    }
+
+    pub async fn open_models(&mut self) {
+        let is_ollama = {
+            let g = self.agent.lock().await;
+            matches!(g.provider, tuiai_core::backend::Provider::Ollama(_))
+        };
+        if is_ollama {
+            let state = self.ollama.clone();
+            Self::spawn_ollama_refresh(&state);
+            self.popup = Popup::OllamaModels {
+                state,
+                selected: 0,
+                delete_armed: false,
+                pull_input: None,
+            };
+            return;
+        }
+        let models = self.agent.lock().await.provider.list_models().await;
+        if models.is_empty() {
+            self.push_system("[no models reported — set with /model <name>]");
+        } else {
+            self.popup = Popup::Models {
+                items: models,
+                selected: 0,
+            };
+        }
+    }
+
+    pub fn spawn_ollama_refresh(state: &std::sync::Arc<std::sync::Mutex<OllamaPanel>>) {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mgr = tuiai_core::backend::ollama::OllamaMgr::default();
+            let running = mgr.status().await;
+            let models = if running { mgr.list().await } else { vec![] };
+            if let Ok(mut p) = state.lock() {
+                p.running = Some(running);
+                p.models = models;
+            }
+        });
+    }
+
+    pub fn spawn_ollama_toggle(state: &std::sync::Arc<std::sync::Mutex<OllamaPanel>>, start: bool) {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mgr = tuiai_core::backend::ollama::OllamaMgr::default();
+            let res = if start {
+                mgr.start().await
+            } else {
+                mgr.stop().await
+            };
+            if let Ok(mut p) = state.lock() {
+                p.notice = Some(res.unwrap_or_else(|e| e));
+            }
+            Self::spawn_ollama_refresh(&state);
+        });
+    }
+
+    pub fn spawn_ollama_delete(
+        state: &std::sync::Arc<std::sync::Mutex<OllamaPanel>>,
+        model: String,
+    ) {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mgr = tuiai_core::backend::ollama::OllamaMgr::default();
+            let res = mgr.delete(&model).await;
+            if let Ok(mut p) = state.lock() {
+                p.notice = Some(res.unwrap_or_else(|e| e));
+            }
+            Self::spawn_ollama_refresh(&state);
+        });
+    }
+
+    pub fn spawn_ollama_pull(state: &std::sync::Arc<std::sync::Mutex<OllamaPanel>>, model: String) {
+        if let Ok(mut p) = state.lock() {
+            p.pull = Some(format!("pulling {model}…"));
+        }
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mgr = tuiai_core::backend::ollama::OllamaMgr::default();
+            let label = model.clone();
+            let prog_label = label.clone();
+            let prog_state = state.clone();
+            let res = mgr
+                .pull(&model, move |s| {
+                    if let Ok(mut p) = prog_state.lock() {
+                        p.pull = Some(format!("{prog_label} — {s}"));
+                    }
+                })
+                .await;
+            if let Ok(mut p) = state.lock() {
+                p.pull = None;
+                p.notice = Some(match res {
+                    Ok(_) => format!("pulled {label}"),
+                    Err(e) => format!("pull {label}: {e}"),
+                });
+            }
+            Self::spawn_ollama_refresh(&state);
+        });
     }
 
     pub fn tool_started(&mut self, id: u64, name: &str, preview: &str) {
@@ -761,15 +876,7 @@ impl App {
             }
             "/model" => {
                 if rest.is_empty() {
-                    let models = self.agent.lock().await.provider.list_models().await;
-                    if models.is_empty() {
-                        self.push_system("[no models reported — set with /model <name>]");
-                    } else {
-                        self.popup = Popup::Models {
-                            items: models,
-                            selected: 0,
-                        };
-                    }
+                    self.open_models().await;
                 } else {
                     let name = rest.trim().to_string();
                     let outcome = {

@@ -67,6 +67,20 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             };
             draw_skills(f, f.area(), title, items, *selected)
         }
+        Popup::OllamaModels {
+            state,
+            selected,
+            delete_armed,
+            pull_input,
+        } => draw_ollama_models(
+            f,
+            f.area(),
+            state,
+            *selected,
+            *delete_armed,
+            pull_input.as_deref(),
+            &app.model_label,
+        ),
         Popup::SkillPreview { name, body, scroll } => {
             draw_skill_preview(f, f.area(), name, body, *scroll)
         }
@@ -540,6 +554,127 @@ fn draw_skill_preview(f: &mut Frame, area: Rect, name: &str, body: &str, scroll:
         )
         .scroll((scroll, 0));
     f.render_widget(para, rect);
+}
+
+fn draw_ollama_models(
+    f: &mut Frame,
+    area: Rect,
+    state: &std::sync::Arc<std::sync::Mutex<crate::app::OllamaPanel>>,
+    selected: usize,
+    delete_armed: bool,
+    pull_input: Option<&str>,
+    active_model: &str,
+) {
+    let rect = centered(area, 70, 60);
+    f.render_widget(Clear, rect);
+    let (running, models, pull, notice) = {
+        let p = state.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            p.running,
+            p.models.clone(),
+            p.pull.clone(),
+            p.notice.clone(),
+        )
+    };
+    let status = match running {
+        None => Span::styled(" checking…", Style::default().fg(Color::DarkGray)),
+        Some(true) => Span::styled(
+            " ● running",
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Some(false) => Span::styled(
+            " ○ stopped — s to start",
+            Style::default().fg(Color::DarkGray),
+        ),
+    };
+    let mut block = Block::default()
+        .borders(Borders::ALL)
+        .title(Span::styled(
+            " ollama ",
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ))
+        .title(Line::from(status))
+        .border_style(Style::default().fg(Color::Yellow));
+    if let Some(inp) = pull_input {
+        block = block.title_bottom(Line::from(vec![
+            Span::styled(
+                " pull: ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(inp.to_string(), Style::default().fg(Color::Reset)),
+            Span::styled(
+                " ▏ Enter pull · Esc cancel",
+                Style::default().fg(Color::DarkGray),
+            ),
+        ]));
+    } else if let Some(p) = &pull {
+        block = block.title_bottom(Line::from(Span::styled(
+            format!(" {p}"),
+            Style::default().fg(Color::Cyan),
+        )));
+    }
+    if let Some(n) = &notice {
+        block = block.title_bottom(Line::from(Span::styled(
+            format!(" {n}"),
+            Style::default().fg(Color::Yellow),
+        )));
+    }
+    let hints = if delete_armed {
+        " press d again to delete · Esc cancel "
+    } else {
+        " Enter set · s start · x stop · p pull · d delete · r refresh · Esc "
+    };
+    block = block.title_bottom(Span::styled(hints, Style::default().fg(Color::DarkGray)));
+    let items: Vec<ListItem> = if models.is_empty() {
+        vec![ListItem::new(Line::styled(
+            " no models — press p to pull one",
+            Style::default().fg(Color::DarkGray),
+        ))]
+    } else {
+        models
+            .iter()
+            .map(|m| {
+                let active = m == active_model;
+                let (mark, name_style) = if active {
+                    (
+                        "* ",
+                        Style::default()
+                            .fg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD),
+                    )
+                } else {
+                    ("  ", Style::default())
+                };
+                ListItem::new(Line::from(vec![
+                    Span::styled(
+                        mark,
+                        Style::default()
+                            .fg(Color::Green)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(m.clone(), name_style),
+                ]))
+            })
+            .collect()
+    };
+    let mut ls = ListState::default();
+    ls.select(if models.is_empty() {
+        None
+    } else {
+        Some(selected)
+    });
+    let list = List::new(items).block(block).highlight_style(
+        Style::default()
+            .bg(Color::DarkGray)
+            .add_modifier(Modifier::BOLD),
+    );
+    f.render_stateful_widget(list, rect, &mut ls);
 }
 
 fn draw_list(f: &mut Frame, area: Rect, title: &str, items: &[String], selected: usize) {

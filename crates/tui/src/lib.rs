@@ -97,7 +97,14 @@ async fn event_loop(
                     },
                     Event::Paste(data) => {
                         let normalized = data.replace("\r\n", "\n").replace('\r', "\n");
-                        app.input.insert_str(&normalized);
+                        match &mut app.popup {
+                            Popup::OllamaModels {
+                                pull_input: Some(inp),
+                                ..
+                            } => inp.push_str(&normalized.split_whitespace().collect::<String>()),
+                            Popup::OllamaModels { .. } => {}
+                            _ => app.input.insert_str(&normalized),
+                        }
                     }
                     _ => {}
                 }
@@ -237,6 +244,90 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                         }
                     }
                     app.popup = Popup::None;
+                }
+                _ => {}
+            }
+            return false;
+        }
+        Popup::OllamaModels {
+            state,
+            selected,
+            delete_armed,
+            pull_input,
+        } => {
+            if let Some(input) = pull_input {
+                match key.code {
+                    KeyCode::Esc => *pull_input = None,
+                    KeyCode::Enter => {
+                        let name = input.trim().to_string();
+                        if !name.is_empty() {
+                            App::spawn_ollama_pull(state, name);
+                        }
+                        *pull_input = None;
+                    }
+                    KeyCode::Backspace => {
+                        input.pop();
+                    }
+                    KeyCode::Char(c) => input.push(c),
+                    _ => {}
+                }
+                return false;
+            }
+            let models = state.lock().map(|p| p.models.clone()).unwrap_or_default();
+            let len = models.len();
+            match key.code {
+                KeyCode::Esc => app.popup = Popup::None,
+                KeyCode::Up => {
+                    *selected = selected.saturating_sub(1);
+                    *delete_armed = false;
+                }
+                KeyCode::Down => {
+                    *selected = (*selected + 1).min(len.saturating_sub(1));
+                    *delete_armed = false;
+                }
+                KeyCode::Enter => {
+                    if let Some(name) = models.get(*selected).cloned() {
+                        let changed = {
+                            let mut g = app.agent.lock().await;
+                            match g.set_model(&name) {
+                                Ok(()) => {
+                                    app.window = g.provider.window(&g.cfg);
+                                    let _ = g.cfg.save();
+                                    true
+                                }
+                                Err(_) => false,
+                            }
+                        };
+                        if changed {
+                            app.push_system(&format!("[model → {name}]"));
+                        }
+                    }
+                    app.popup = Popup::None;
+                }
+                KeyCode::Char('s') | KeyCode::Char('S') => {
+                    App::spawn_ollama_toggle(state, true);
+                }
+                KeyCode::Char('x') | KeyCode::Char('X') => {
+                    App::spawn_ollama_toggle(state, false);
+                }
+                KeyCode::Char('p') | KeyCode::Char('P') => *pull_input = Some(String::new()),
+                KeyCode::Char('r') | KeyCode::Char('R') => App::spawn_ollama_refresh(state),
+                KeyCode::Char('d') | KeyCode::Char('D') => {
+                    if let Some(name) = models.get(*selected).cloned() {
+                        if *delete_armed {
+                            *delete_armed = false;
+                            if name == app.model_label {
+                                if let Ok(mut p) = state.lock() {
+                                    p.notice =
+                                        Some(format!("{name} is the active model — switch first"));
+                                }
+                            } else {
+                                App::spawn_ollama_delete(state, name);
+                            }
+                        } else {
+                            *delete_armed = true;
+                        }
+                    }
                 }
                 _ => {}
             }
