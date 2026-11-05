@@ -419,6 +419,33 @@ impl OllamaMgr {
         }
     }
 
+    pub async fn list(&self) -> Vec<String> {
+        let url = format!("{}/api/tags", self.base_url.trim_end_matches('/'));
+        let Ok(resp) = reqwest::get(url).await else {
+            return vec![];
+        };
+        let Ok(body) = resp.text().await else {
+            return vec![];
+        };
+        parse_tags(&body)
+    }
+
+    pub async fn delete(&self, model: &str) -> Result<String, String> {
+        let url = format!("{}/api/delete", self.base_url.trim_end_matches('/'));
+        let client = reqwest::Client::new();
+        let resp = client
+            .post(url)
+            .json(&json!({"name": model}))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if resp.status().is_success() {
+            Ok(format!("deleted {model}"))
+        } else {
+            Err(format!("delete {model}: HTTP {}", resp.status()))
+        }
+    }
+
     pub async fn pull<F: Fn(String) + Send + 'static>(
         &self,
         model: &str,
@@ -465,5 +492,52 @@ impl OllamaMgr {
             }
         }
         Ok(last_status)
+    }
+}
+
+pub fn parse_tags(body: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<Value>(body) else {
+        return vec![];
+    };
+    let mut names: Vec<String> = v
+        .get("models")
+        .and_then(|m| m.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| m.get("name").and_then(|n| n.as_str()))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_tags;
+
+    #[test]
+    fn parse_tags_names_sorted() {
+        let body = r#"{"models":[
+            {"name":"qwen2.5:3b","size":123},
+            {"name":"llama3.2:1b"},
+            {"name":"gemma3:1b"}
+        ]}"#;
+        assert_eq!(
+            parse_tags(body),
+            vec![
+                "gemma3:1b".to_string(),
+                "llama3.2:1b".to_string(),
+                "qwen2.5:3b".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_tags_empty_and_invalid() {
+        assert_eq!(parse_tags(r#"{"models":[]}"#), Vec::<String>::new());
+        assert_eq!(parse_tags("{}"), Vec::<String>::new());
+        assert_eq!(parse_tags("not json"), Vec::<String>::new());
     }
 }
