@@ -85,6 +85,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             selected,
             ..
         } => draw_ollama_pull(f, f.area(), catalog, query, *selected),
+        Popup::OllamaTags { tags, selected, .. } => draw_ollama_tags(f, f.area(), tags, *selected),
         Popup::SkillPreview { name, body, scroll } => {
             draw_skill_preview(f, f.area(), name, body, *scroll)
         }
@@ -739,6 +740,87 @@ fn draw_ollama_pull(
             .collect()
     };
     let has_rows = !filtered.is_empty() && error.is_none();
+    let mut ls = ListState::default();
+    ls.select(if has_rows { Some(selected) } else { None });
+    let list = List::new(items).block(block).highlight_style(
+        Style::default()
+            .bg(Color::DarkGray)
+            .add_modifier(Modifier::BOLD),
+    );
+    f.render_stateful_widget(list, rect, &mut ls);
+}
+
+fn draw_ollama_tags(
+    f: &mut Frame,
+    area: Rect,
+    tags: &std::sync::Arc<std::sync::Mutex<crate::app::TagPanel>>,
+    selected: usize,
+) {
+    let rect = centered(area, 60, 60);
+    f.render_widget(Clear, rect);
+    let (model, list, loading, error) = {
+        let p = tags.lock().unwrap_or_else(|e| e.into_inner());
+        (p.model.clone(), p.tags.clone(), p.loading, p.error.clone())
+    };
+    let width = list
+        .iter()
+        .map(|t| t.tag.chars().count())
+        .max()
+        .unwrap_or(8)
+        .clamp(8, 34)
+        + 2;
+    let mut block = Block::default()
+        .borders(Borders::ALL)
+        .title(Span::styled(
+            format!(" pull {model} "),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ))
+        .title_bottom(Line::from(Span::styled(
+            " Enter pull · Esc back ",
+            Style::default().fg(Color::DarkGray),
+        )))
+        .border_style(Style::default().fg(Color::Yellow));
+    if !list.is_empty() {
+        block = block.title_bottom(Line::from(Span::styled(
+            format!(" {} variants ", list.len()),
+            Style::default().fg(Color::DarkGray),
+        )));
+    }
+    let items: Vec<ListItem> = if loading && list.is_empty() {
+        vec![ListItem::new(Line::styled(
+            " loading variants…",
+            Style::default().fg(Color::DarkGray),
+        ))]
+    } else if let Some(e) = &error {
+        vec![
+            ListItem::new(Line::styled(
+                format!(" could not load variants: {e}"),
+                Style::default().fg(Color::Yellow),
+            )),
+            ListItem::new(Line::styled(
+                format!(" Enter pulls {model}:latest"),
+                Style::default().fg(Color::DarkGray),
+            )),
+        ]
+    } else {
+        list.iter()
+            .map(|t| {
+                ListItem::new(Line::from(vec![
+                    Span::styled(
+                        format!("{:<width$}", t.tag, width = width),
+                        Style::default().add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        t.size.clone().unwrap_or_else(|| "—".to_string()),
+                        Style::default().fg(Color::DarkGray),
+                    ),
+                ]))
+            })
+            .collect()
+    };
+    let has_rows = !list.is_empty() && error.is_none();
     let mut ls = ListState::default();
     ls.select(if has_rows { Some(selected) } else { None });
     let list = List::new(items).block(block).highlight_style(

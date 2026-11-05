@@ -37,9 +37,13 @@ pub enum Popup {
         delete_armed: bool,
     },
     OllamaPull {
-        state: std::sync::Arc<std::sync::Mutex<OllamaPanel>>,
         catalog: std::sync::Arc<std::sync::Mutex<CatalogPanel>>,
         query: String,
+        selected: usize,
+    },
+    OllamaTags {
+        state: std::sync::Arc<std::sync::Mutex<OllamaPanel>>,
+        tags: std::sync::Arc<std::sync::Mutex<TagPanel>>,
         selected: usize,
     },
     Skills {
@@ -84,6 +88,22 @@ pub struct CatalogPanel {
     pub models: Vec<String>,
     pub loading: bool,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct TagPanel {
+    pub model: String,
+    pub tags: Vec<tuiai_core::backend::ollama::LibraryTag>,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
+pub fn pull_name(model: &str, tag: &str) -> String {
+    if tag == "latest" {
+        model.to_string()
+    } else {
+        format!("{model}:{tag}")
+    }
 }
 
 pub fn filter_models<'a>(models: &'a [String], query: &str) -> Vec<&'a String> {
@@ -328,6 +348,7 @@ pub struct App {
     pub skill_names: Vec<String>,
     pub ollama: std::sync::Arc<std::sync::Mutex<OllamaPanel>>,
     pub catalog: std::sync::Arc<std::sync::Mutex<CatalogPanel>>,
+    pub tag_panel: std::sync::Arc<std::sync::Mutex<TagPanel>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -394,6 +415,7 @@ impl App {
             skill_names: vec![],
             ollama: std::sync::Arc::new(std::sync::Mutex::new(OllamaPanel::default())),
             catalog: std::sync::Arc::new(std::sync::Mutex::new(CatalogPanel::default())),
+            tag_panel: std::sync::Arc::new(std::sync::Mutex::new(TagPanel::default())),
         };
         app.push_system("TuiAi — /help for commands · Ctrl+T toggles Build/Plan · Ctrl+C cancels a turn (twice to quit)");
         app
@@ -535,7 +557,6 @@ impl App {
             Self::spawn_catalog_load(&catalog);
         }
         self.popup = Popup::OllamaPull {
-            state: self.ollama.clone(),
             catalog,
             query: String::new(),
             selected: 0,
@@ -555,6 +576,45 @@ impl App {
                 match res {
                     Ok(models) => c.models = models,
                     Err(e) => c.error = Some(e),
+                }
+            }
+        });
+    }
+
+    pub fn open_tags(&mut self, model: String) {
+        let panel = self.tag_panel.clone();
+        let cached = {
+            let p = panel.lock().unwrap_or_else(|e| e.into_inner());
+            p.model == model && !p.tags.is_empty()
+        };
+        if !cached {
+            {
+                let mut p = panel.lock().unwrap_or_else(|e| e.into_inner());
+                p.model = model.clone();
+                p.tags.clear();
+                p.loading = true;
+                p.error = None;
+            }
+            Self::spawn_tags_load(&panel, model);
+        }
+        self.popup = Popup::OllamaTags {
+            state: self.ollama.clone(),
+            tags: panel,
+            selected: 0,
+        };
+    }
+
+    fn spawn_tags_load(panel: &std::sync::Arc<std::sync::Mutex<TagPanel>>, model: String) {
+        let panel = panel.clone();
+        tokio::spawn(async move {
+            let res = tuiai_core::backend::ollama::library_tags(&model).await;
+            if let Ok(mut p) = panel.lock() {
+                if p.model == model {
+                    p.loading = false;
+                    match res {
+                        Ok(tags) => p.tags = tags,
+                        Err(e) => p.error = Some(e),
+                    }
                 }
             }
         });
@@ -1304,6 +1364,13 @@ mod tests {
         let form = BackendForm::for_existing("gem", &p);
         assert_eq!(form.preset_label(), "gemini");
         assert_eq!(form.name, "gem");
+    }
+
+    #[test]
+    fn pull_name_handles_latest() {
+        assert_eq!(pull_name("nemotron-3-nano", "latest"), "nemotron-3-nano");
+        assert_eq!(pull_name("nemotron-3-nano", "4b"), "nemotron-3-nano:4b");
+        assert_eq!(pull_name("gpt-oss", "120b"), "gpt-oss:120b");
     }
 
     #[test]
