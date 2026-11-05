@@ -35,7 +35,12 @@ pub enum Popup {
         state: std::sync::Arc<std::sync::Mutex<OllamaPanel>>,
         selected: usize,
         delete_armed: bool,
-        pull_input: Option<String>,
+    },
+    OllamaPull {
+        state: std::sync::Arc<std::sync::Mutex<OllamaPanel>>,
+        catalog: std::sync::Arc<std::sync::Mutex<CatalogPanel>>,
+        query: String,
+        selected: usize,
     },
     Skills {
         items: Vec<SkillRow>,
@@ -72,6 +77,21 @@ pub struct OllamaPanel {
     pub models: Vec<String>,
     pub pull: Option<String>,
     pub notice: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct CatalogPanel {
+    pub models: Vec<String>,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
+pub fn filter_models<'a>(models: &'a [String], query: &str) -> Vec<&'a String> {
+    let q = query.trim().to_ascii_lowercase();
+    models
+        .iter()
+        .filter(|m| q.is_empty() || m.to_ascii_lowercase().contains(&q))
+        .collect()
 }
 
 pub fn skill_rows(skills: &[tuiai_core::skills::Skill], active: &[String]) -> Vec<SkillRow> {
@@ -307,6 +327,7 @@ pub struct App {
     pub turn_started: Option<std::time::Instant>,
     pub skill_names: Vec<String>,
     pub ollama: std::sync::Arc<std::sync::Mutex<OllamaPanel>>,
+    pub catalog: std::sync::Arc<std::sync::Mutex<CatalogPanel>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -372,6 +393,7 @@ impl App {
             turn_started: None,
             skill_names: vec![],
             ollama: std::sync::Arc::new(std::sync::Mutex::new(OllamaPanel::default())),
+            catalog: std::sync::Arc::new(std::sync::Mutex::new(CatalogPanel::default())),
         };
         app.push_system("TuiAi — /help for commands · Ctrl+T toggles Build/Plan · Ctrl+C cancels a turn (twice to quit)");
         app
@@ -476,7 +498,6 @@ impl App {
                 state,
                 selected: 0,
                 delete_armed: false,
-                pull_input: None,
             };
             return;
         }
@@ -500,6 +521,41 @@ impl App {
             if let Ok(mut p) = state.lock() {
                 p.running = Some(running);
                 p.models = models;
+            }
+        });
+    }
+
+    pub fn open_pull(&mut self) {
+        let catalog = self.catalog.clone();
+        let need_load = {
+            let c = catalog.lock().unwrap_or_else(|e| e.into_inner());
+            c.models.is_empty() && !c.loading
+        };
+        if need_load {
+            Self::spawn_catalog_load(&catalog);
+        }
+        self.popup = Popup::OllamaPull {
+            state: self.ollama.clone(),
+            catalog,
+            query: String::new(),
+            selected: 0,
+        };
+    }
+
+    fn spawn_catalog_load(catalog: &std::sync::Arc<std::sync::Mutex<CatalogPanel>>) {
+        let catalog = catalog.clone();
+        if let Ok(mut c) = catalog.lock() {
+            c.loading = true;
+            c.error = None;
+        }
+        tokio::spawn(async move {
+            let res = tuiai_core::backend::ollama::library_catalog().await;
+            if let Ok(mut c) = catalog.lock() {
+                c.loading = false;
+                match res {
+                    Ok(models) => c.models = models,
+                    Err(e) => c.error = Some(e),
+                }
             }
         });
     }
@@ -1248,6 +1304,20 @@ mod tests {
         let form = BackendForm::for_existing("gem", &p);
         assert_eq!(form.preset_label(), "gemini");
         assert_eq!(form.name, "gem");
+    }
+
+    #[test]
+    fn filter_models_matches_case_insensitive() {
+        let models = vec![
+            "qwen3.6".to_string(),
+            "llama3.2".to_string(),
+            "gpt-oss:20b".to_string(),
+        ];
+        let hit = filter_models(&models, "QWEN");
+        assert_eq!(hit, vec![&models[0]]);
+        assert_eq!(filter_models(&models, "oss:2").len(), 1);
+        assert_eq!(filter_models(&models, "  ").len(), 3);
+        assert!(filter_models(&models, "zzz").is_empty());
     }
 
     #[test]

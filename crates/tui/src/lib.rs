@@ -98,10 +98,9 @@ async fn event_loop(
                     Event::Paste(data) => {
                         let normalized = data.replace("\r\n", "\n").replace('\r', "\n");
                         match &mut app.popup {
-                            Popup::OllamaModels {
-                                pull_input: Some(inp),
-                                ..
-                            } => inp.push_str(&normalized.split_whitespace().collect::<String>()),
+                            Popup::OllamaPull { query, .. } => {
+                                query.push_str(&normalized.split_whitespace().collect::<String>())
+                            }
                             Popup::OllamaModels { .. } => {}
                             _ => app.input.insert_str(&normalized),
                         }
@@ -253,26 +252,7 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             state,
             selected,
             delete_armed,
-            pull_input,
         } => {
-            if let Some(input) = pull_input {
-                match key.code {
-                    KeyCode::Esc => *pull_input = None,
-                    KeyCode::Enter => {
-                        let name = input.trim().to_string();
-                        if !name.is_empty() {
-                            App::spawn_ollama_pull(state, name);
-                        }
-                        *pull_input = None;
-                    }
-                    KeyCode::Backspace => {
-                        input.pop();
-                    }
-                    KeyCode::Char(c) => input.push(c),
-                    _ => {}
-                }
-                return false;
-            }
             let models = state.lock().map(|p| p.models.clone()).unwrap_or_default();
             let len = models.len();
             match key.code {
@@ -310,7 +290,7 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                 KeyCode::Char('x') | KeyCode::Char('X') => {
                     App::spawn_ollama_toggle(state, false);
                 }
-                KeyCode::Char('p') | KeyCode::Char('P') => *pull_input = Some(String::new()),
+                KeyCode::Char('p') | KeyCode::Char('P') => app.open_pull(),
                 KeyCode::Char('r') | KeyCode::Char('R') => App::spawn_ollama_refresh(state),
                 KeyCode::Char('d') | KeyCode::Char('D') => {
                     if let Some(name) = models.get(*selected).cloned() {
@@ -327,6 +307,49 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                         } else {
                             *delete_armed = true;
                         }
+                    }
+                }
+                _ => {}
+            }
+            return false;
+        }
+        Popup::OllamaPull {
+            state,
+            catalog,
+            query,
+            selected,
+        } => {
+            let models = catalog.lock().map(|c| c.models.clone()).unwrap_or_default();
+            let filtered = crate::app::filter_models(&models, query);
+            let len = filtered.len();
+            match key.code {
+                KeyCode::Esc => app.open_models().await,
+                KeyCode::Up => *selected = selected.saturating_sub(1),
+                KeyCode::Down => *selected = (*selected + 1).min(len.saturating_sub(1)),
+                KeyCode::Backspace => {
+                    query.pop();
+                    *selected = 0;
+                }
+                KeyCode::Char(c) => {
+                    query.push(c);
+                    *selected = 0;
+                }
+                KeyCode::Enter => {
+                    let picked = filtered.get(*selected).map(|m| (*m).clone()).or_else(|| {
+                        let q = query.trim();
+                        if q.is_empty() {
+                            None
+                        } else {
+                            Some(q.to_string())
+                        }
+                    });
+                    if let Some(name) = picked {
+                        App::spawn_ollama_pull(state, name);
+                        app.popup = Popup::OllamaModels {
+                            state: state.clone(),
+                            selected: 0,
+                            delete_armed: false,
+                        };
                     }
                 }
                 _ => {}
