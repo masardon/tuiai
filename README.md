@@ -3,7 +3,7 @@
 A single-binary AI pair-programmer for your terminal — Rust, ratatui TUI, zero runtime dependencies. Talks to **Ollama** (natively), any **OpenAI-compatible** endpoint, or **Anthropic**. Works on Linux, macOS, and **Termux (Android)**.
 
 <p align="center">
-  <img src="docs/assets/tui-preview.svg" alt="TuiAi TUI preview: plan mode with streaming chat, a completed graphify tool step, and a Mermaid-style architecture graph" width="900">
+  <img src="docs/assets/tui-preview.png" alt="TuiAi TUI preview: plan mode with streaming chat, a completed graphify tool step, and a Mermaid-style architecture graph" width="900">
 </p>
 
 ## Install
