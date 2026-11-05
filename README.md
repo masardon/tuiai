@@ -126,6 +126,7 @@ In popups: `↑`/`↓` move, `Enter` select, `Esc` close. In the confirmation mo
 | `/export [file]` | Export the current session as Markdown |
 | `/model` | Pick a model from the provider catalog |
 | `/model <name>` | Set the model directly |
+| `/skills` | Toggle skills for this session (`*` marks active; `p` preview, `s` seed) |
 | `/backend` | Manage backends (`a` add, `e` edit, `d` delete, Enter switch) |
 | `/backend <name>` | Switch and save directly |
 | `/graphify [path] [mode]` | Run the code graph (`deps`, `calls`, `api`, `models`, `all`) |
@@ -334,6 +335,10 @@ Modes: `deps`, `calls`, `api`, `models`, `all`.
 
 40 bundled skills (`tuiai skills seed`), same markdown format as termux-ai / Agent Skills:
 
+**In the TUI**, `/skills` opens a picker: `↑`/`↓` move, **Enter toggles** a skill for the session (`*` marks active ones — they're injected into the system prompt every turn and shown in the sidebar), `p` previews the full body, `s` seeds the bundled set, Esc closes. `/skills <name>` toggles directly. Skills are session-only — `/new` clears them.
+
+**Authoring**: drop a markdown file in `~/.config/tuiai/skills/` (optional `name`/`description`/`mode` frontmatter + instruction body, edit with any editor) — it shows up immediately in `tuiai skills list` and `/skills`.
+
 ```bash
 tuiai skills list          # show installed skills
 tuiai skills show reverse-engineer
@@ -409,7 +414,7 @@ Uninstall with `./uninstall.sh`; add `--purge` to also delete config, history, b
 ## Development
 
 ```bash
-cargo test --workspace     # 102 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, markdown, input editor, TUI helpers
+cargo test --workspace     # 104 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 

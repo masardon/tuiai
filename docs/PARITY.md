@@ -55,7 +55,7 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 - [x] MCP stdio server (`tuiai mcp`): initialize, tools/list, tools/call, ping — plan-safe by default, TUIAI_MCP_BUILD=1 for writes
 
 ### Skills & docs pipeline
-- [x] 40 bundled skills embedded at build time, `tuiai skills seed|list|show`, --skill flag, TUI session-skill injection
+- [x] 40 bundled skills embedded at build time (core `skills` module), `tuiai skills seed|list|show`, `--skill` flag, TUI `/skills` popup (Enter toggle per session, `p` preview, `s` seed; active skills listed in the sidebar; `/new` clears them)
 - [x] Mermaid: TUI rendering + `tuiai mermaid <file>` offline HTML export (mermaid.js cached locally), TUI /mermaid on last reply
 
 ### Ops
