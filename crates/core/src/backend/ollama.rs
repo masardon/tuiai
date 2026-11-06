@@ -460,7 +460,7 @@ impl OllamaMgr {
         let url = self.endpoint("/api/delete");
         let client = reqwest::Client::new();
         let resp = client
-            .post(url)
+            .delete(url)
             .json(&json!({"name": model}))
             .send()
             .await
@@ -827,5 +827,39 @@ mod tests {
             response_error(reqwest::StatusCode::BAD_GATEWAY, "  "),
             "HTTP 502 Bad Gateway"
         );
+    }
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use super::OllamaMgr;
+
+    #[tokio::test]
+    async fn delete_uses_http_delete_method() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = tokio::time::timeout(std::time::Duration::from_secs(5), sock.read(&mut buf))
+                .await
+                .unwrap()
+                .unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let head = req.lines().next().unwrap_or_default().to_string();
+            let body_start = req.find("\r\n\r\n").map(|i| i + 4).unwrap_or(n);
+            let body = req[body_start..].to_string();
+            sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                .await
+                .unwrap();
+            (head, body)
+        });
+        let mgr = OllamaMgr::new(format!("http://{addr}"));
+        let out = mgr.delete("llama3.2").await.unwrap();
+        assert_eq!(out, "deleted llama3.2");
+        let (head, body) = server.await.unwrap();
+        assert!(head.starts_with("DELETE /api/delete"), "head: {head}");
+        assert!(body.contains("\"name\":\"llama3.2\""), "body: {body}");
     }
 }
