@@ -48,6 +48,10 @@ enum BatchOutcome {
     Declined,
 }
 
+type ToolOutcomeTuple = (ToolCallReq, bool, String, Option<String>);
+
+type BoxedSubagent = std::pin::Pin<Box<dyn std::future::Future<Output = ToolOutcomeTuple> + Send>>;
+
 impl Agent {
     pub fn new(cfg: Config) -> Agent {
         let store = Store::open();
@@ -709,9 +713,7 @@ impl Agent {
         stop: Arc<AtomicBool>,
         depth: u8,
         active: Arc<std::sync::atomic::AtomicUsize>,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = (ToolCallReq, bool, String, Option<String>)> + Send>,
-    > {
+    ) -> BoxedSubagent {
         Box::pin(Agent::run_subagent(c, cfg, stop, depth, active))
     }
 

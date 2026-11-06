@@ -410,6 +410,7 @@ async fn parallel_tool_batch_preserves_order() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[allow(clippy::field_reassign_with_default)]
 fn mock_cfg(base: String) -> tuiai_core::config::Config {
     let mut cfg = tuiai_core::config::Config::default();
     cfg.backend = "mock".into();
