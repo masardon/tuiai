@@ -344,3 +344,68 @@ async fn stop_flag_aborts_confirm_wait() {
     assert!(!dir.join("out.txt").exists(), "nothing should be written");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test]
+#[allow(clippy::field_reassign_with_default, clippy::await_holding_lock)]
+async fn parallel_tool_batch_preserves_order() {
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("tuiai-agent5-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.txt"), "AAA").unwrap();
+    std::fs::write(dir.join("b.txt"), "BBB").unwrap();
+    std::fs::write(dir.join("c.txt"), "CCC").unwrap();
+    std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+    let args = |p: &str| serde_json::json!({"path": p}).to_string();
+    let round1 = sse(&[
+        tool_call_delta(0, "call_1", "read_file", &args("a.txt")),
+        tool_call_delta(1, "call_2", "read_file", &args("b.txt")),
+        tool_call_delta(2, "call_3", "read_file", &args("c.txt")),
+        finish("tool_calls"),
+        "data: [DONE]".to_string(),
+    ]);
+    let round2 = sse(&[
+        delta("all read"),
+        finish("stop"),
+        "data: [DONE]".to_string(),
+    ]);
+    let base = mock_server(vec![round1, round2]).await;
+
+    let mut cfg = tuiai_core::config::Config::default();
+    cfg.backend = "mock".into();
+    cfg.backends.insert(
+        "mock".into(),
+        tuiai_core::config::BackendProfile {
+            base_url: base,
+            model: "test-model".into(),
+            api_key: "sk-x".into(),
+            kind: Some("openai".into()),
+            reasoning_effort: None,
+            max_tokens: None,
+        },
+    );
+    cfg.retries = 1;
+    cfg.tools_enabled = true;
+    cfg.parallel_tools = 2;
+    let mut agent = Agent::new(cfg);
+    agent.workspace = None;
+    std::env::set_current_dir(&dir).unwrap();
+
+    let (ev_tx, mut ev_rx) = mpsc::channel(128);
+    let (_confirm_tx, confirm_rx) = mpsc::channel(4);
+    tokio::spawn(async move { agent.run_turn("read all", ev_tx, Some(confirm_rx)).await });
+
+    let mut results = vec![];
+    while let Some(ev) = ev_rx.recv().await {
+        if let AgentEvent::ToolResult { ok, result, .. } = ev {
+            results.push((ok, result));
+        }
+    }
+    assert_eq!(results.len(), 3);
+    assert!(results.iter().all(|(ok, _)| *ok));
+    assert!(results[0].1.contains("AAA"));
+    assert!(results[1].1.contains("BBB"));
+    assert!(results[2].1.contains("CCC"));
+    std::fs::remove_dir_all(&dir).ok();
+}

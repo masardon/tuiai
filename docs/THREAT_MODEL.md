@@ -81,6 +81,9 @@ web content, MCP/HTTP clients (authenticated but not trusted to be benign).
   and the final target are resolved, including dangling symlinks, before the
   boundary check (`sandbox_check`).
 - `write_file` refuses to blank a non-empty file unless `allow_empty=true`.
+- Safe (read-only) calls within a batch execute concurrently, bounded by
+  `parallel_tools` (default 6). Mutating calls execute strictly sequentially
+  after approval, so writes never race.
 - **Residual risk:** in Build mode `run_command` runs `bash -c` with the user's
   privileges and is **not** OS-sandboxed. It can read/write anything the account
   can. The confirmation gate is the only control; review commands before

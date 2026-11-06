@@ -320,6 +320,7 @@ tuiai import --from /path/to/dir   # config + skills + full history DB
 
 - **PLAN mode** (default): read-only. `run_command` executes through a **no-shell allowlist executor** — bare command names resolved via PATH (no `~/bin/cat` tricks), canonicalized flag parsing incl. `--flag=value` forms (no `sort -ro` / `rg --pre` / `fd --exec` escapes), pipes supported, redirects/interpreters/package managers rejected, git limited to read-only subcommands with `core.fsmonitor` disabled. Readers: coreutils + `rg fd bat jq strings` and friends; toolchain metadata via subcommand gates (`cargo tree --offline`, `npm ls/why`, `pip list/show`, `go version`); interpreters are version-only (`python3 --version` ok, `python3 -c` never).
 - **BUILD mode** (`Ctrl+T` or `/build`): writes allowed, cwd-sandboxed (`write_file`/`edit_file` — including **dangling-symlink escape protection**), batch confirmation with **full argument preview, default No**. Read-only tools run automatically.
+- **Parallel tools**: safe (read-only) calls in one batch execute concurrently, bounded by `parallel_tools` (default 6); mutating calls always run sequentially after approval.
 - `fetch_url` blocks private/link-local/CGNAT addresses **on every redirect hop** (SSRF guard; `TUIAI_FETCH_ALLOW_PRIVATE=1` overrides). Secrets paths (`.ssh/`, `.env`, `id_rsa`, the config itself) are unreadable by tools in any mode.
 - Hard iteration cap + identical-batch repeat stop + 3-consecutive-failure stop — the loop cannot run away.
 - Panics append to `crash.log` in the config dir (override with `TUIAI_CRASH_LOG`) instead of vanishing with the terminal.
@@ -436,7 +437,7 @@ Uninstall with `./manage.sh uninstall`; add `--purge` to also delete config, his
 ## Development
 
 ```bash
-cargo test --workspace     # 133 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
+cargo test --workspace     # 134 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 

@@ -515,17 +515,45 @@ impl Agent {
         }
         let mut results: Vec<(ToolCallReq, bool, String, Option<String>)> = vec![];
         let mut need_confirm: Vec<ToolCallReq> = vec![];
+        let mut safe_calls: Vec<ToolCallReq> = vec![];
         for c in calls {
             let args = serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
             if tools::is_safe_call(&c.name, &args, ctx.build_mode) {
-                let args = serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
-                let res = tools::dispatch(ctx, &c.name, &args).await;
-                results.push(match res {
-                    Ok(out) => (c.clone(), true, out.text, out.changed),
-                    Err(e) => (c.clone(), false, e.0, None),
-                });
+                safe_calls.push(c.clone());
             } else {
                 need_confirm.push(c.clone());
+            }
+        }
+        let par = self.cfg.parallel_tools.max(1);
+        for (ci, chunk) in safe_calls.chunks(par).enumerate() {
+            if self.stop.load(Ordering::Relaxed) {
+                for c in &safe_calls[ci * par..] {
+                    results.push((
+                        c.clone(),
+                        false,
+                        "[cancelled by user — not executed]".into(),
+                        None,
+                    ));
+                }
+                break;
+            }
+            let mut set = tokio::task::JoinSet::new();
+            for c in chunk {
+                let ctx = (**ctx).clone();
+                let c = c.clone();
+                set.spawn(async move {
+                    let args = serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
+                    let res = tools::dispatch(&ctx, &c.name, &args).await;
+                    match res {
+                        Ok(out) => (c, true, out.text, out.changed),
+                        Err(e) => (c, false, e.0, None),
+                    }
+                });
+            }
+            while let Some(joined) = set.join_next().await {
+                if let Ok(tuple) = joined {
+                    results.push(tuple);
+                }
             }
         }
         if !need_confirm.is_empty() {

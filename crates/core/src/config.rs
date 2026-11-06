@@ -377,6 +377,8 @@ pub struct Config {
     pub compact_at: f64,
     #[serde(default = "d_max_iter")]
     pub max_iterations: u32,
+    #[serde(default = "d_parallel_tools")]
+    pub parallel_tools: usize,
     #[serde(default = "d_repeat_limit")]
     pub repeat_limit: u32,
     #[serde(default = "d_max_tool_result")]
@@ -433,6 +435,9 @@ fn d_compact_at() -> f64 {
 }
 fn d_max_iter() -> u32 {
     50
+}
+fn d_parallel_tools() -> usize {
+    6
 }
 fn d_repeat_limit() -> u32 {
     3

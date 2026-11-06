@@ -24,6 +24,7 @@ impl ToolError {
 
 pub type CmdResult = Result<String, ToolError>;
 
+#[derive(Clone)]
 pub struct ToolCtx {
     pub cwd: PathBuf,
     pub build_mode: bool,
