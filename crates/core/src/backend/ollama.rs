@@ -245,6 +245,7 @@ async fn pump_ollama(
             }
             if let Some(think) = msg.get("thinking").and_then(|c| c.as_str()) {
                 if !think.is_empty() {
+                    saw_content = true;
                     let _ = tx.send(Ok(StreamEvent::Thinking(think.to_string()))).await;
                 }
             }

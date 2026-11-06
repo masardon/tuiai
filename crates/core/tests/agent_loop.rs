@@ -598,3 +598,68 @@ async fn subagent_concurrency_cap_enforced() {
     assert_eq!(capped, 1, "the fifth spawn should be capped, got {capped}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test]
+#[allow(clippy::field_reassign_with_default, clippy::await_holding_lock)]
+async fn thinking_only_reply_is_displayed() {
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("tuiai-agent9-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+    let ndjson = [
+        r#"{"model":"m","created_at":"t","message":{"role":"assistant","thinking":"the direct answer is 42"},"done":false}"#.to_string(),
+        r#"{"model":"m","created_at":"t","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","prompt_eval_count":5,"eval_count":7}"#.to_string(),
+    ];
+    let resp = sse(&ndjson);
+    let show = sse(&[r#"{"capabilities":[]}"#.to_string()]);
+    let base = mock_server(vec![show, resp]).await;
+
+    let mut cfg = tuiai_core::config::Config::default();
+    cfg.backend = "mock".into();
+    cfg.backends.insert(
+        "mock".into(),
+        tuiai_core::config::BackendProfile {
+            base_url: base,
+            model: "m".into(),
+            api_key: String::new(),
+            kind: Some("ollama".into()),
+            reasoning_effort: None,
+            max_tokens: None,
+        },
+    );
+    cfg.retries = 1;
+    cfg.tools_enabled = true;
+    let mut agent = Agent::new(cfg);
+    agent.workspace = None;
+    std::env::set_current_dir(&dir).unwrap();
+
+    let (ev_tx, mut ev_rx) = mpsc::channel(128);
+    let (_confirm_tx, confirm_rx) = mpsc::channel(4);
+    tokio::spawn(async move {
+        agent
+            .run_turn("meaning of life", ev_tx, Some(confirm_rx))
+            .await
+    });
+
+    let mut text_deltas = vec![];
+    let mut turn_ok = false;
+    let mut fatal = false;
+    while let Some(ev) = ev_rx.recv().await {
+        match ev {
+            AgentEvent::TextDelta { text } => text_deltas.push(text),
+            AgentEvent::TurnEnd { ok, .. } => turn_ok = ok,
+            AgentEvent::Fatal { .. } => fatal = true,
+            _ => {}
+        }
+    }
+    assert!(!fatal, "thinking-only streams must not error");
+    assert!(turn_ok, "turn should end ok");
+    let joined: String = text_deltas.concat();
+    assert!(
+        joined.contains("the direct answer is 42"),
+        "thinking text should surface as the reply, got: {joined}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

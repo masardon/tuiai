@@ -417,6 +417,7 @@ Environment overrides:
 | `TUIAI_MCP_BUILD=1` | Expose write tools in the MCP server |
 | `TUIAI_NO_PROJECT_CONFIG=1` | Ignore `.tuiai.toml` overlays |
 | `TUIAI_NO_UPDATE_CHECK=1` | Disable the daily startup update check |
+| `TUIAI_WORKER_THREADS` | Tokio worker threads (default: min(4, CPUs) — lower on phones to save battery) |
 | `TUIAI_CRASH_LOG` | Alternate panic log path |
 | `TUIAI_FETCH_ALLOW_PRIVATE=1` | Allow `fetch_url` to reach private/local addresses |
 | `GITHUB_TOKEN` / `GH_TOKEN` | Token for `api.github.com` requests |
@@ -440,7 +441,7 @@ Uninstall with `./manage.sh uninstall`; add `--purge` to also delete config, his
 ## Development
 
 ```bash
-cargo test --workspace     # 143 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
+cargo test --workspace     # 144 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 

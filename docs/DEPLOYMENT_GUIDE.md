@@ -276,6 +276,8 @@ is unreachable, type a model name in the pull picker and press Enter.
 | TUI garbled after a crash | Run `reset`; inspect `~/.config/tuiai/crash.log`. |
 | Model list empty | `tuiai backend test`; for Ollama run `tuiai ollama status`. |
 | Project settings ignored | File must be named `.tuiai.toml` at/above the cwd; check `--no-project-config` and `TUIAI_NO_PROJECT_CONFIG`. |
+| Local model reply missing | Thinking models (e.g. nemotron) can answer entirely in the `thinking` channel; TuiAi surfaces it as the reply instead of erroring. |
+| Too heavy on a phone | `TUIAI_WORKER_THREADS=2 tuiai` caps background threads; release build is ~10 MB. |
 
 ## 12. Review checklist
 

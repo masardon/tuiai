@@ -83,7 +83,7 @@ async fn event_loop(
         }
     });
     let mut events = crossterm::event::EventStream::new();
-    let mut tick = tokio::time::interval(Duration::from_millis(120));
+    let mut tick = tokio::time::interval(Duration::from_millis(200));
     loop {
         terminal.draw(|f| ui::draw(f, &mut app))?;
         tokio::select! {

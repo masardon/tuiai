@@ -160,7 +160,21 @@ fn main() {
     if cli.no_project_config {
         std::env::set_var("TUIAI_NO_PROJECT_CONFIG", "1");
     }
-    let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let workers = std::env::var("TUIAI_WORKER_THREADS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+                .min(4)
+        });
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
     rt.block_on(async_main(cli));
 }
 

@@ -449,6 +449,7 @@ impl Agent {
     > {
         let mut rx = provider.chat_stream(req).await?;
         let mut text = String::new();
+        let mut thinking = String::new();
         let mut calls: Vec<AccCall> = vec![];
         let mut usage = None;
         let mut finish: Option<FinishReason> = None;
@@ -462,6 +463,7 @@ impl Agent {
                     text.push_str(&t);
                 }
                 Ok(StreamEvent::Thinking(t)) => {
+                    thinking.push_str(&t);
                     let _ = ev.try_send(AgentEvent::ThinkingDelta { text: t });
                 }
                 Ok(StreamEvent::ToolCallStart { index, id, name }) => {
@@ -505,6 +507,12 @@ impl Agent {
             }
         }
         calls.retain(|c| !c.name.is_empty() || !c.json.is_empty());
+        if text.is_empty() && !thinking.is_empty() && finish.is_some() {
+            let _ = ev.try_send(AgentEvent::TextDelta {
+                text: thinking.clone(),
+            });
+            text = thinking;
+        }
         Ok((text, calls, usage, finish))
     }
 
