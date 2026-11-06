@@ -401,11 +401,18 @@ tuiai config set compact_at 0.85
 
 Key settings: `backend`, `backends.*`, `tools_enabled`, `max_iterations` (50), `compact_at` (0.8 — auto-compaction threshold of the model's window), `ollama_no_think` (true), `ollama_keep_alive` ("2h"), `stream_idle_timeout` (240s), `retries` (3), `token` (HTTP daemon auth), `sidebar` (true — todo/info panel), `backup_retention` (5 — `tuiai backup` keeps this many snapshots).
 
+Project defaults: place a `.tuiai.toml` at the repo root (or any parent); it is
+deep-merged over `config.json`, so a project can pin its backend/model and
+limits without touching global config. `--no-project-config` (or
+`TUIAI_NO_PROJECT_CONFIG=1`) disables it.
+
 Environment overrides:
 
 | Variable | Effect |
 |---|---|
 | `TUIAI_MCP_BUILD=1` | Expose write tools in the MCP server |
+| `TUIAI_NO_PROJECT_CONFIG=1` | Ignore `.tuiai.toml` overlays |
+| `TUIAI_CRASH_LOG` | Alternate panic log path |
 | `TUIAI_FETCH_ALLOW_PRIVATE=1` | Allow `fetch_url` to reach private/local addresses |
 | `GITHUB_TOKEN` / `GH_TOKEN` | Token for `api.github.com` requests |
 | `TUIAI_CONFIG_DIR` | Use an alternate config directory |
@@ -421,13 +428,15 @@ Uninstall with `./uninstall.sh`; add `--purge` to also delete config, history, b
 ## Development
 
 ```bash
-cargo test --workspace     # 119 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
+cargo test --workspace     # 122 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 Crates: `tuiai-core` (protocol · backends · tools/sandbox · agent · store · mermaid) · `tuiai-tui` · `tuiai-server` (axum + MCP) · `tuiai` (CLI).
 
-Long-running checks live in [`docs/SOAK.md`](docs/SOAK.md).
+Long-running checks live in [`docs/SOAK.md`](docs/SOAK.md). Security review:
+[`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md). Operations:
+[`docs/DEPLOYMENT_GUIDE.md`](docs/DEPLOYMENT_GUIDE.md).
 
 ## License
 

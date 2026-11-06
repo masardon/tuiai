@@ -47,9 +47,9 @@ writing):
 | Crash diagnostics | Panic hook → `crash.log` (done) | 2 |
 | Backup retention | `backup_retention` (default 5) (done) | 2 |
 | Secret storage | Plaintext keys in `config.json` (0600); masked on print | 2 |
-| Project config | User-global config only | 3 |
-| Threat model | Not written down | 3 |
-| Deployment guide | README-only, no ops runbook | 3 |
+| Project config | `.tuiai.toml` overlay (done) | 3 |
+| Threat model | `docs/THREAT_MODEL.md` (done) | 3 |
+| Deployment guide | `docs/DEPLOYMENT_GUIDE.md` (done) | 3 |
 
 ## 3. Phase 1 — Release hygiene & trust
 
@@ -148,17 +148,18 @@ Goal: an operations team can deploy, review, and run TuiAi without reading the
 source.
 
 ### 3.1 Project-level config overlay
-- **Status:** missing.
+- **Status:** done in this phase.
 - **Priority:** P2 · **Effort:** M
-- **Plan:** load `.tuiai.toml` from the git root (or cwd), overriding user
-  config; precedence: defaults < user config < project config < env. Add
-  `--no-project-config`.
+- **Plan:** load the nearest `.tuiai.toml` walking up from the cwd, deep-merged
+  over the user config; precedence: defaults < user config < project config.
+  Disable with `--no-project-config` / `TUIAI_NO_PROJECT_CONFIG=1`.
 - **Acceptance:** a test repo with `.tuiai.toml` selects the project backend and
-  model; user config still applies for unset keys; the flag disables the overlay;
-  invalid project files warn and fall back instead of crashing.
+  model; user config still applies for unset keys; the flag/env disables the
+  overlay; invalid project files warn and fall back instead of crashing; covered
+  by merge/discovery tests.
 
 ### 3.2 `docs/THREAT_MODEL.md`
-- **Status:** missing.
+- **Status:** done in this phase.
 - **Priority:** P1 · **Effort:** M
 - **Coverage:** exact Plan-mode allowlist and Build-mode write sandbox; where API
   keys live and where they are sent; SSRF guard behavior (including
@@ -167,7 +168,7 @@ source.
   a reviewer checklist.
 
 ### 3.3 `docs/DEPLOYMENT_GUIDE.md`
-- **Status:** missing.
+- **Status:** done in this phase.
 - **Priority:** P1 · **Effort:** S
 - **Coverage:** Ollama setup on Linux/WSL/Termux (including the common
   model-directory permission failure), binding services to `127.0.0.1`, the

@@ -474,6 +474,44 @@ impl Default for Config {
     }
 }
 
+pub const PROJECT_CONFIG_FILE: &str = ".tuiai.toml";
+
+pub fn find_project_config(start: &Path) -> Option<PathBuf> {
+    let mut cur = Some(start);
+    while let Some(dir) = cur {
+        let candidate = dir.join(PROJECT_CONFIG_FILE);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
+fn merge_json(base: &mut serde_json::Value, overlay: serde_json::Value) {
+    match (base, overlay) {
+        (serde_json::Value::Object(base_map), serde_json::Value::Object(overlay_map)) => {
+            for (key, value) in overlay_map {
+                match base_map.get_mut(&key) {
+                    Some(existing) => merge_json(existing, value),
+                    None => {
+                        base_map.insert(key, value);
+                    }
+                }
+            }
+        }
+        (base, overlay) => *base = overlay,
+    }
+}
+
+fn apply_project_config(base: &Config, text: &str) -> Result<Config, String> {
+    let parsed: toml::Value = toml::from_str(text).map_err(|e| e.to_string())?;
+    let overlay = serde_json::to_value(parsed).map_err(|e| e.to_string())?;
+    let mut value = serde_json::to_value(base).map_err(|e| e.to_string())?;
+    merge_json(&mut value, overlay);
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
 impl Config {
     pub fn config_file() -> PathBuf {
         config_dir().join("config.json")
@@ -482,17 +520,42 @@ impl Config {
     pub fn load() -> Config {
         Self::ensure_dir();
         let path = Self::config_file();
-        if let Ok(text) = fs::read_to_string(&path) {
-            match serde_json::from_str::<Config>(&text) {
-                Ok(cfg) => return cfg,
-                Err(e) => eprintln!(
-                    "[tuiai] warning: could not parse {} ({}); using defaults",
-                    path.display(),
-                    e
-                ),
+        let mut cfg = match fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str::<Config>(&text) {
+                Ok(cfg) => cfg,
+                Err(e) => {
+                    eprintln!(
+                        "[tuiai] warning: could not parse {} ({}); using defaults",
+                        path.display(),
+                        e
+                    );
+                    Config::default()
+                }
+            },
+            Err(_) => Config::default(),
+        };
+        if std::env::var_os("TUIAI_NO_PROJECT_CONFIG").is_none() {
+            if let Ok(cwd) = std::env::current_dir() {
+                if let Some(project) = find_project_config(&cwd) {
+                    match fs::read_to_string(&project) {
+                        Ok(text) => match apply_project_config(&cfg, &text) {
+                            Ok(merged) => cfg = merged,
+                            Err(e) => eprintln!(
+                                "[tuiai] warning: could not apply {} ({}); ignoring",
+                                project.display(),
+                                e
+                            ),
+                        },
+                        Err(e) => eprintln!(
+                            "[tuiai] warning: could not read {} ({}); ignoring",
+                            project.display(),
+                            e
+                        ),
+                    }
+                }
             }
         }
-        Config::default()
+        cfg
     }
 
     pub fn ensure_dir() {
@@ -706,6 +769,62 @@ mod tests {
         let text = serde_json::to_string(&cfg).unwrap();
         let back: Config = serde_json::from_str(&text).unwrap();
         assert_eq!(back.max_tokens, cfg.max_tokens);
+        assert_eq!(back.backup_retention, 5);
+    }
+
+    #[test]
+    fn project_overlay_overrides_only_given_keys() {
+        let base = Config::default();
+        let merged = apply_project_config(
+            &base,
+            r#"
+backend = "groq"
+sidebar = false
+[backends.ollama]
+model = "llama3.2:1b"
+"#,
+        )
+        .unwrap();
+        assert_eq!(merged.backend, "groq");
+        assert!(!merged.sidebar);
+        assert_eq!(merged.backends["ollama"].model, "llama3.2:1b");
+        assert_eq!(
+            merged.backends["ollama"].base_url,
+            base.backends["ollama"].base_url
+        );
+        assert_eq!(merged.max_iterations, base.max_iterations);
+        assert_eq!(merged.backup_retention, base.backup_retention);
+    }
+
+    #[test]
+    fn project_overlay_rejects_invalid_toml_or_types() {
+        assert!(apply_project_config(&Config::default(), "not = [valid").is_err());
+        assert!(apply_project_config(&Config::default(), "sidebar = \"nope\"").is_err());
+        assert!(apply_project_config(&Config::default(), "").is_ok());
+    }
+
+    #[test]
+    fn finds_nearest_project_config_upwards() {
+        let root = std::env::temp_dir().join(format!(
+            "tuiai-project-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .subsec_nanos()
+        ));
+        let nested = root.join("a/b");
+        std::fs::create_dir_all(&nested).unwrap();
+        let near = root.join("a").join(PROJECT_CONFIG_FILE);
+        std::fs::write(&near, "sidebar = false").unwrap();
+        assert_eq!(find_project_config(&nested), Some(near));
+        let far = root.join(PROJECT_CONFIG_FILE);
+        std::fs::write(&far, "sidebar = true").unwrap();
+        assert_eq!(
+            find_project_config(&nested),
+            Some(root.join("a").join(PROJECT_CONFIG_FILE))
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

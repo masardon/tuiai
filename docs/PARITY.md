@@ -65,6 +65,7 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 - [x] docs/SOAK.md long-run checklist
 - [x] CI (fmt + clippy -D warnings + tests + `cargo audit`, weekly advisory scan) and release matrix (musl x64/arm64, android, macOS both)
 - [x] Crash log (`crash.log`, `TUIAI_CRASH_LOG` override) and MIT LICENSE file
+- [x] Project config overlay (`.tuiai.toml`, deep-merge, `--no-project-config`) and `docs/THREAT_MODEL.md` + `docs/DEPLOYMENT_GUIDE.md`
 
 ## Deliberately cut (per the lean decision)
 Office/PDF reading · weather tool · `test` tool (run_command covers it) · EN/ID chat gating · persistent checkpoints/auto-continue · done-claim guard/auto-verify/mutation ledger · gather-then-execute nudges · smart paste · folding/pager/process modes · model prefetch daemon · auto-router · TTS/share · pinning/prune · Bing parser · /expand.

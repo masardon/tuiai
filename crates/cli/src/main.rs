@@ -14,6 +14,8 @@ use clap::{Parser, Subcommand};
     about = "TuiAi — AI pair-programmer for your terminal"
 )]
 struct Cli {
+    #[arg(long, global = true, help = "Ignore .tuiai.toml project overrides")]
+    no_project_config: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -155,6 +157,9 @@ fn install_crash_log() {
 fn main() {
     install_crash_log();
     let cli = Cli::parse();
+    if cli.no_project_config {
+        std::env::set_var("TUIAI_NO_PROJECT_CONFIG", "1");
+    }
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
     rt.block_on(async_main(cli));
 }

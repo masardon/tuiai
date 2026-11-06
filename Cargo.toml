@@ -28,6 +28,7 @@ axum = "0.7"
 async-stream = "0.3"
 tokio-stream = "0.1"
 libc = "0.2"
+toml = "0.8"
 
 [profile.release]
 opt-level = "s"
