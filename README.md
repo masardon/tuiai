@@ -436,7 +436,8 @@ Crates: `tuiai-core` (protocol · backends · tools/sandbox · agent · store ·
 
 Long-running checks live in [`docs/SOAK.md`](docs/SOAK.md). Security review:
 [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md). Operations:
-[`docs/DEPLOYMENT_GUIDE.md`](docs/DEPLOYMENT_GUIDE.md).
+[`docs/DEPLOYMENT_GUIDE.md`](docs/DEPLOYMENT_GUIDE.md). Client integration
+(MCP + HTTP API): [`docs/INTEGRATION.md`](docs/INTEGRATION.md).
 
 ## License
 
