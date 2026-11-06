@@ -56,6 +56,16 @@ web content, MCP/HTTP clients (authenticated but not trusted to be benign).
   canonicalized so they cannot be smuggled; `--flag=value` forms are matched
   against the blocked list too. Command-executing flags on readers are denied
   (`rg --pre`, `fd -x/-X/--exec/--exec-batch`).
+- Toolchain metadata readers are subcommand-gated (no code execution):
+  `cargo tree/metadata` require `--offline` (no registry/lockfile writes),
+  `npm/pnpm/yarn` allow `ls/list/why/outdated/view/info`,
+  `pip/pip3` allow `list/show`, `go` allows `version`. Bare `--version`
+  queries are allowed. Everything else on these tools (build/test/clippy,
+  install/run/exec) is rejected — package managers run lifecycle scripts and
+  compilation runs build scripts.
+- Interpreters (`python3 python node rustc java deno bun`) are version-only:
+  argv must be exactly `[prog, --version|-V|-version]`, so `-c`/`-e`/scripts
+  are structurally impossible in Plan mode.
 - Git is limited to a read-only subcommand set with `core.fsmonitor` disabled.
 - Sensitive paths (`.ssh/`, `.aws/`, `.gnupg/`, `.netrc`, `.git/credentials`,
   `.env*`, `id_rsa*`, `/proc/self`, the TuiAi config) are blocked for read

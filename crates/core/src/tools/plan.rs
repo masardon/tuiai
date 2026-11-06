@@ -46,12 +46,63 @@ const PLAN_ALLOWED: &[&str] = &[
     "xxd",
     "id",
     "whoami",
+    "cargo",
+    "npm",
+    "pnpm",
+    "yarn",
+    "pip",
+    "pip3",
+    "go",
+    "python3",
+    "python",
+    "node",
+    "rustc",
+    "java",
+    "deno",
+    "bun",
 ];
 
 const SENSITIVE_READERS: &[&str] = &[
     "cat", "head", "tail", "grep", "diff", "file", "stat", "find", "rg", "fd", "bat", "nl", "tac",
     "strings", "xxd", "jq",
 ];
+
+struct SubCmdRule {
+    progs: &'static [&'static str],
+    subs: &'static [&'static str],
+    required_flags: &'static [&'static str],
+    note: &'static str,
+}
+
+const SUBCOMMAND_RO: &[SubCmdRule] = &[
+    SubCmdRule {
+        progs: &["cargo"],
+        subs: &["tree", "metadata"],
+        required_flags: &["--offline"],
+        note: "compiling or installing runs arbitrary build scripts",
+    },
+    SubCmdRule {
+        progs: &["npm", "pnpm", "yarn"],
+        subs: &["ls", "list", "why", "outdated", "view", "info"],
+        required_flags: &[],
+        note: "most package-manager subcommands run lifecycle scripts",
+    },
+    SubCmdRule {
+        progs: &["pip", "pip3"],
+        subs: &["list", "show"],
+        required_flags: &[],
+        note: "installing or building packages changes the environment",
+    },
+    SubCmdRule {
+        progs: &["go"],
+        subs: &["version"],
+        required_flags: &[],
+        note: "building or running Go code executes it",
+    },
+];
+
+const VERSION_ONLY: &[&str] = &["python3", "python", "node", "rustc", "java", "deno", "bun"];
+const VERSION_FLAGS: &[&str] = &["--version", "-V", "-version"];
 
 const GIT_RO: &[&str] = &[
     "status",
@@ -245,7 +296,7 @@ pub fn plan_check(command: &str) -> Result<Vec<Segment>, ToolError> {
         }
         if !PLAN_ALLOWED.contains(&prog.as_str()) {
             return Err(ToolError::s(format!(
-                "Error: '{prog}' is not on the Plan-mode allowlist (read-only inspection commands only)."
+                "Error: '{prog}' is not on the Plan-mode allowlist (read-only inspection commands only) — mutating or code-executing commands need Build mode with approval."
             )));
         }
         if which(prog).is_none() {
@@ -254,6 +305,13 @@ pub fn plan_check(command: &str) -> Result<Vec<Segment>, ToolError> {
         let args = &seg[1..];
         if prog == "git" {
             check_git(args)?;
+        } else if let Some(rule) = SUBCOMMAND_RO
+            .iter()
+            .find(|r| r.progs.contains(&prog.as_str()))
+        {
+            check_subcommand(rule, prog, args)?;
+        } else if VERSION_ONLY.contains(&prog.as_str()) {
+            check_version_only(prog, args)?;
         } else if SENSITIVE_READERS.contains(&prog.as_str()) {
             for a in args {
                 if !a.starts_with('-') && is_sensitive_path(a) {
@@ -309,6 +367,50 @@ fn check_git(args: &[String]) -> Result<(), ToolError> {
         check_arg("git", a)?;
     }
     Ok(())
+}
+
+fn is_version_query(args: &[String]) -> bool {
+    args.len() == 1 && VERSION_FLAGS.contains(&args[0].as_str())
+}
+
+fn check_subcommand(rule: &SubCmdRule, prog: &str, args: &[String]) -> Result<(), ToolError> {
+    if is_version_query(args) {
+        return Ok(());
+    }
+    let allowed = rule.subs.join("/");
+    let required = if rule.required_flags.is_empty() {
+        String::new()
+    } else {
+        format!(" with {}", rule.required_flags.join(" "))
+    };
+    let Some(sub) = args.iter().find(|a| !a.starts_with('-')) else {
+        return Err(ToolError::s(format!(
+            "Error: '{prog}' requires a subcommand; read-only in Plan mode: {allowed}{required}."
+        )));
+    };
+    if !rule.subs.contains(&sub.as_str()) {
+        return Err(ToolError::s(format!(
+            "Error: '{prog} {sub}' is not read-only in Plan mode ({}) — allowed: {allowed}{required}; use Build mode with approval.",
+            rule.note
+        )));
+    }
+    for flag in rule.required_flags {
+        if !args.iter().any(|a| a == flag) {
+            return Err(ToolError::s(format!(
+                "Error: '{prog} {sub}' requires {flag} in Plan mode (prevents registry/lockfile writes)."
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn check_version_only(prog: &str, args: &[String]) -> Result<(), ToolError> {
+    if is_version_query(args) {
+        return Ok(());
+    }
+    Err(ToolError::s(format!(
+        "Error: only '{prog} --version' is allowed in Plan mode — running code requires Build mode with approval."
+    )))
 }
 
 pub fn which(prog: &str) -> Option<PathBuf> {
@@ -570,6 +672,62 @@ mod tests {
             assert!(plan_check("rg TODO src").is_ok());
         });
         assert!(check_err("strings ~/.ssh/id_rsa").contains("secrets"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn allows_toolchain_metadata_queries() {
+        with_stub_path(
+            &["cargo", "npm", "pnpm", "yarn", "pip", "pip3", "go"],
+            || {
+                assert!(plan_check("cargo tree --offline").is_ok());
+                assert!(plan_check("cargo metadata --offline --no-deps").is_ok());
+                assert!(plan_check("cargo --version").is_ok());
+                assert!(plan_check("npm ls").is_ok());
+                assert!(plan_check("npm ls --depth=0").is_ok());
+                assert!(plan_check("npm why react").is_ok());
+                assert!(plan_check("npm outdated").is_ok());
+                assert!(plan_check("npm --version").is_ok());
+                assert!(plan_check("yarn list").is_ok());
+                assert!(plan_check("pnpm why vite").is_ok());
+                assert!(plan_check("pip list").is_ok());
+                assert!(plan_check("pip3 show requests").is_ok());
+                assert!(plan_check("go version").is_ok());
+            },
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn rejects_mutating_toolchain_commands() {
+        with_stub_path(&["cargo", "npm", "pip3"], || {
+            assert!(check_err("cargo tree").contains("--offline"));
+            assert!(check_err("cargo metadata --no-deps").contains("--offline"));
+            assert!(check_err("cargo build").contains("not read-only"));
+            assert!(check_err("cargo test --offline").contains("not read-only"));
+            assert!(check_err("cargo clippy").contains("not read-only"));
+            assert!(check_err("npm run dev").contains("not read-only"));
+            assert!(check_err("npm install").contains("not read-only"));
+            assert!(check_err("npm exec ls").contains("not read-only"));
+            assert!(check_err("pip3 install requests").contains("not read-only"));
+            assert!(check_err("cargo").contains("requires a subcommand"));
+        });
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn interpreters_are_version_only() {
+        with_stub_path(&["python3", "python", "node", "rustc", "java"], || {
+            assert!(plan_check("python3 --version").is_ok());
+            assert!(plan_check("python -V").is_ok());
+            assert!(plan_check("node --version").is_ok());
+            assert!(plan_check("rustc --version").is_ok());
+            assert!(check_err("python3 -c 'x'").contains("--version"));
+            assert!(check_err("node -e 'x'").contains("--version"));
+            assert!(check_err("node app.js").contains("--version"));
+            assert!(check_err("python3 app.py").contains("--version"));
+            assert!(check_err("java -jar x.jar").contains("--version"));
+        });
     }
 
     #[test]
