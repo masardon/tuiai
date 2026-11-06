@@ -370,6 +370,7 @@ pub struct App {
     pub activity: Vec<ActivityItem>,
     pub turn_started: Option<std::time::Instant>,
     pub skill_names: Vec<String>,
+    pub hinted_skills: std::collections::HashSet<String>,
     pub ollama: std::sync::Arc<std::sync::Mutex<OllamaPanel>>,
     pub catalog: std::sync::Arc<std::sync::Mutex<CatalogPanel>>,
     pub tag_panel: std::sync::Arc<std::sync::Mutex<TagPanel>>,
@@ -439,6 +440,7 @@ impl App {
             activity: vec![],
             turn_started: None,
             skill_names: vec![],
+            hinted_skills: std::collections::HashSet::new(),
             ollama: std::sync::Arc::new(std::sync::Mutex::new(OllamaPanel::default())),
             catalog: std::sync::Arc::new(std::sync::Mutex::new(CatalogPanel::default())),
             tag_panel: std::sync::Arc::new(std::sync::Mutex::new(TagPanel::default())),
@@ -871,12 +873,34 @@ impl App {
         self.confirm_tx = Some(confirm_tx);
         self.turn_active = true;
         self.push_user(prompt);
+        self.maybe_hint_skill(prompt).await;
         let agent = self.agent.clone();
         let prompt = prompt.to_string();
         tokio::spawn(async move {
             let mut guard = agent.lock().await;
             let _ = guard.run_turn(&prompt, ev_tx, Some(confirm_rx)).await;
         });
+    }
+
+    async fn maybe_hint_skill(&mut self, prompt: &str) {
+        let hints_on = {
+            let g = self.agent.lock().await;
+            g.cfg.skill_hints
+        };
+        if !hints_on {
+            return;
+        }
+        let skills = tuiai_core::skills::list_skills();
+        if let Some(name) = tuiai_core::skills::suggest_skill(prompt, &skills, &self.skill_names)
+            .map(|s| s.name.clone())
+        {
+            if !self.hinted_skills.contains(&name) {
+                self.hinted_skills.insert(name.clone());
+                self.push_system(&format!(
+                    "tip: this sounds like the '{name}' skill — /skill {name} to activate for this task"
+                ));
+            }
+        }
     }
 
     pub async fn handle_command(&mut self, input: &str) {

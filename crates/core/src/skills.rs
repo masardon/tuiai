@@ -95,6 +95,51 @@ pub fn list_skills() -> Vec<Skill> {
     out
 }
 
+const HINT_STOPWORDS: &[&str] = &[
+    "the", "and", "for", "with", "this", "that", "you", "your", "want", "wants", "need", "needs",
+    "please", "help", "make", "have", "has", "are", "can", "will", "how", "what", "when", "from",
+    "into", "about", "give", "show", "get", "let", "lets", "use", "using", "new", "some", "all",
+];
+
+fn hint_tokens(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| t.len() >= 3 && !HINT_STOPWORDS.contains(t))
+        .map(String::from)
+        .collect()
+}
+
+pub fn suggest_skill<'a>(
+    prompt: &str,
+    skills: &'a [Skill],
+    active: &[String],
+) -> Option<&'a Skill> {
+    let tokens = hint_tokens(prompt);
+    if tokens.is_empty() {
+        return None;
+    }
+    let mut best: Option<(&Skill, usize)> = None;
+    for s in skills {
+        if active.iter().any(|a| a == &s.name) {
+            continue;
+        }
+        let name_words = hint_tokens(&s.name.replace('-', " "));
+        let desc_words = hint_tokens(&s.description);
+        let mut score = 0usize;
+        for t in &tokens {
+            if name_words.contains(t) {
+                score += 3;
+            } else if desc_words.contains(t) {
+                score += 1;
+            }
+        }
+        if score >= 2 && best.is_none_or(|(_, b)| score > b) {
+            best = Some((s, score));
+        }
+    }
+    best.map(|(s, _)| s)
+}
+
 include!(concat!(env!("OUT_DIR"), "/bundled_skills.rs"));
 
 pub fn seed_skills(force: bool) -> (usize, usize) {
@@ -152,5 +197,75 @@ mod tests {
             assert!(valid_name(name), "bundled skill {name} has a bad name");
             assert!(!content.trim().is_empty(), "bundled skill {name} is empty");
         }
+    }
+
+    fn hint_skills() -> Vec<Skill> {
+        vec![
+            Skill {
+                name: "brainstorm".into(),
+                description: "Brainstorming partner — diverges on ideas, angles, and risks. Use when the user wants to think through an idea, project, feature, or problem.".into(),
+                mode: "session".into(),
+                body: String::new(),
+            },
+            Skill {
+                name: "deploy-checklist".into(),
+                description: "Pre-deployment verification checklist for releases, staging, and rollout.".into(),
+                mode: "session".into(),
+                body: String::new(),
+            },
+        ]
+    }
+
+    #[test]
+    fn suggests_skill_from_prompt_keywords() {
+        let skills = hint_skills();
+        let got = suggest_skill(
+            "let's brainstorm ideas for my new feature before building",
+            &skills,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(got.name, "brainstorm");
+
+        let got = suggest_skill("check the deploy checklist before release", &skills, &[]).unwrap();
+        assert_eq!(got.name, "deploy-checklist");
+    }
+
+    #[test]
+    fn suggestion_requires_real_signal() {
+        let skills = hint_skills();
+        assert!(suggest_skill("hello there", &skills, &[]).is_none());
+        assert!(suggest_skill("fix this compile error", &skills, &[]).is_none());
+    }
+
+    #[test]
+    fn active_skills_are_not_suggested() {
+        let skills = hint_skills();
+        let active = vec!["brainstorm".to_string()];
+        let got = suggest_skill("let's brainstorm ideas for the feature", &skills, &active);
+        assert!(got.is_none());
+    }
+
+    #[test]
+    fn suggests_bundled_skill_from_real_descriptions() {
+        let skills: Vec<Skill> = bundled_skills()
+            .into_iter()
+            .map(|(name, content)| {
+                let (_, description, mode, body) = parse_skill(content);
+                Skill {
+                    name: name.to_string(),
+                    description,
+                    mode,
+                    body,
+                }
+            })
+            .collect();
+        let got = suggest_skill(
+            "help me brainstorm ideas for a new feature before we build it",
+            &skills,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(got.name, "brainstorm");
     }
 }

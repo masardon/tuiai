@@ -344,6 +344,8 @@ Modes: `deps`, `calls`, `api`, `models`, `all`.
 
 40 bundled skills (`tuiai skills seed`), same markdown format as termux-ai / Agent Skills:
 
+**Skill hints**: matching your prompt against skill names/descriptions shows a tip like `tip: this sounds like the 'brainstorm' skill — /skill brainstorm to activate for this task` (once per skill per session; disable with `skill_hints: false` in config).
+
 **In the TUI**, `/skills` opens a picker: `↑`/`↓` move, **Enter toggles** a skill for the session (`*` marks active ones — they're injected into the system prompt every turn and shown in the sidebar), `p` previews the full body, `s` seeds the bundled set, Esc closes. `/skills <name>` toggles directly. Skills are session-only — `/new` clears them.
 
 **Authoring**: drop a markdown file in `~/.config/tuiai/skills/` (optional `name`/`description`/`mode` frontmatter + instruction body, edit with any editor) — it shows up immediately in `tuiai skills list` and `/skills`.
@@ -438,7 +440,7 @@ Uninstall with `./manage.sh uninstall`; add `--purge` to also delete config, his
 ## Development
 
 ```bash
-cargo test --workspace     # 137 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
+cargo test --workspace     # 141 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
