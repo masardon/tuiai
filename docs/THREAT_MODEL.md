@@ -48,14 +48,19 @@ web content, MCP/HTTP clients (authenticated but not trusted to be benign).
 - Bare command names resolved via PATH; metacharacters (`> < & ; $ ` \ { } ( )
   newline`) and interpreters/package managers are rejected.
 - Allowlist: `ls cat head tail grep find wc sort uniq cut file stat du df diff
-  echo pwd which printenv tree ps uname date git`.
+  echo pwd which printenv tree ps uname date git`, plus pure readers
+  `rg fd bat nl tac sha256sum md5sum strings jq realpath readlink basename
+  dirname xxd id whoami`.
 - Output-writing flags are denied (`sort -o/--output`, `date -s/--set`,
   `find -delete/-exec/-fprintf/...`, `git -c/--output`) and short flags are
-  canonicalized so they cannot be smuggled.
+  canonicalized so they cannot be smuggled; `--flag=value` forms are matched
+  against the blocked list too. Command-executing flags on readers are denied
+  (`rg --pre`, `fd -x/-X/--exec/--exec-batch`).
 - Git is limited to a read-only subcommand set with `core.fsmonitor` disabled.
 - Sensitive paths (`.ssh/`, `.aws/`, `.gnupg/`, `.netrc`, `.git/credentials`,
   `.env*`, `id_rsa*`, `/proc/self`, the TuiAi config) are blocked for read
-  commands.
+  commands (`cat`-family, `rg`, `fd`, `bat`, `nl`, `tac`, `strings`, `xxd`,
+  `jq`).
 
 ### 3.2 Build mode — writes behind confirmation
 

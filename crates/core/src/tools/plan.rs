@@ -6,8 +6,51 @@ use super::ToolError;
 pub type CmdResult = Result<String, ToolError>;
 
 const PLAN_ALLOWED: &[&str] = &[
-    "ls", "cat", "head", "tail", "grep", "find", "wc", "sort", "uniq", "cut", "file", "stat", "du",
-    "df", "diff", "echo", "pwd", "which", "printenv", "tree", "ps", "uname", "date", "git",
+    "ls",
+    "cat",
+    "head",
+    "tail",
+    "grep",
+    "find",
+    "wc",
+    "sort",
+    "uniq",
+    "cut",
+    "file",
+    "stat",
+    "du",
+    "df",
+    "diff",
+    "echo",
+    "pwd",
+    "which",
+    "printenv",
+    "tree",
+    "ps",
+    "uname",
+    "date",
+    "git",
+    "rg",
+    "fd",
+    "bat",
+    "nl",
+    "tac",
+    "sha256sum",
+    "md5sum",
+    "strings",
+    "jq",
+    "realpath",
+    "readlink",
+    "basename",
+    "dirname",
+    "xxd",
+    "id",
+    "whoami",
+];
+
+const SENSITIVE_READERS: &[&str] = &[
+    "cat", "head", "tail", "grep", "diff", "file", "stat", "find", "rg", "fd", "bat", "nl", "tac",
+    "strings", "xxd", "jq",
 ];
 
 const GIT_RO: &[&str] = &[
@@ -39,7 +82,20 @@ fn cmd_blocked_flags(cmd: &str) -> &'static [&'static str] {
             "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprintf", "-fls",
         ],
         "git" => &["-c", "--output"],
+        "rg" => &["--pre"],
+        "fd" => &["-x", "-X", "--exec", "--exec-batch"],
         _ => &[],
+    }
+}
+
+fn flag_blocked(cmd: &str, flag: &str) -> bool {
+    let blocked = cmd_blocked_flags(cmd);
+    if blocked.contains(&flag) {
+        return true;
+    }
+    match flag.split_once('=') {
+        Some((name, _)) => blocked.contains(&name),
+        None => false,
     }
 }
 
@@ -130,9 +186,9 @@ fn check_arg(cmd: &str, arg: &str) -> Result<(), ToolError> {
     }
     let expanded = expand_short(arg);
     for flag in &expanded {
-        if cmd_blocked_flags(cmd).contains(&flag.as_str()) {
+        if flag_blocked(cmd, flag) {
             return Err(ToolError::s(format!(
-                "Error: flag '{flag}' on '{cmd}' is blocked in Plan mode (mutating)."
+                "Error: flag '{flag}' on '{cmd}' is blocked in Plan mode (mutating or executes commands)."
             )));
         }
     }
@@ -198,11 +254,7 @@ pub fn plan_check(command: &str) -> Result<Vec<Segment>, ToolError> {
         let args = &seg[1..];
         if prog == "git" {
             check_git(args)?;
-        } else if [
-            "cat", "head", "tail", "grep", "diff", "file", "stat", "find",
-        ]
-        .contains(&prog.as_str())
-        {
+        } else if SENSITIVE_READERS.contains(&prog.as_str()) {
             for a in args {
                 if !a.starts_with('-') && is_sensitive_path(a) {
                     return Err(ToolError::s(format!(
@@ -447,6 +499,77 @@ mod tests {
         assert!(check_err("cat ~/.ssh/id_rsa").contains("secrets"));
         assert!(check_err("cat .env").contains("secrets"));
         assert!(plan_check("cat src/.environment-setup.md").is_ok());
+    }
+
+    static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(unix)]
+    fn with_stub_path(progs: &[&str], f: impl FnOnce()) {
+        let _guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("tuiai-plan-stub-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for prog in progs {
+            let p = dir.join(prog);
+            std::fs::write(&p, b"").unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let old = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = std::env::split_paths(&old).collect::<Vec<_>>();
+        paths.insert(0, dir.clone());
+        std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+        f();
+        std::env::set_var("PATH", old);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn allows_reader_tier_commands() {
+        with_stub_path(&["rg", "fd", "bat", "jq", "xxd"], || {
+            assert!(plan_check("rg -n TODO src").is_ok());
+            assert!(plan_check("rg --json pattern").is_ok());
+            assert!(plan_check("fd -e rs").is_ok());
+            assert!(plan_check("bat README.md").is_ok());
+            assert!(plan_check("jq '.deps.x' Cargo.toml").is_ok());
+            assert!(plan_check("xxd -l 64 file.bin").is_ok());
+        });
+        assert!(plan_check("nl Cargo.toml | head -5").is_ok());
+        assert!(plan_check("sha256sum install.sh").is_ok());
+        assert!(plan_check("tac README.md | grep x").is_ok());
+        assert!(plan_check("realpath src/lib.rs").is_ok());
+        assert!(plan_check("basename src/lib.rs").is_ok());
+        assert!(plan_check("id").is_ok());
+        assert!(plan_check("whoami").is_ok());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn rejects_exec_flags_on_readers() {
+        with_stub_path(&["rg", "fd"], || {
+            assert!(check_err("rg --pre cat .").contains("blocked"));
+            assert!(check_err("rg --pre=cat .").contains("blocked"));
+            assert!(check_err("fd -x rm").contains("blocked"));
+            assert!(check_err("fd -X rm").contains("blocked"));
+            assert!(check_err("fd --exec rm").contains("blocked"));
+            assert!(check_err("fd --exec-batch rm").contains("blocked"));
+            assert!(check_err("fd --exec=rm .").contains("blocked"));
+        });
+        assert!(check_err("sort -o=x f").contains("writes files"));
+        assert!(flag_blocked("rg", "--pre"));
+        assert!(!flag_blocked("rg", "--json"));
+        assert!(!flag_blocked("fd", "-e"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn readers_respect_sensitive_paths() {
+        with_stub_path(&["rg", "bat"], || {
+            assert!(check_err("rg secret .env").contains("secrets"));
+            assert!(check_err("bat .env").contains("secrets"));
+            assert!(plan_check("rg TODO src").is_ok());
+        });
+        assert!(check_err("strings ~/.ssh/id_rsa").contains("secrets"));
     }
 
     #[test]
