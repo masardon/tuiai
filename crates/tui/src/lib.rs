@@ -90,6 +90,15 @@ async fn event_loop(
             _ = tick.tick() => {
                 app.spinner = app.spinner.wrapping_add(1);
                 app.sync_labels();
+                if let crate::app::Popup::OllamaModels { state, .. } = &app.popup {
+                    let due = {
+                        let p = state.lock().unwrap_or_else(|e| e.into_inner());
+                        p.last_refresh.is_none_or(|t| t.elapsed().as_secs() >= 5)
+                    };
+                    if due {
+                        App::spawn_ollama_refresh(state);
+                    }
+                }
             }
             Some(Ok(ev)) = events.next() => {
                 match ev {

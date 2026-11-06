@@ -82,6 +82,7 @@ pub struct OllamaPanel {
     pub models: Vec<String>,
     pub pull: Option<String>,
     pub notice: Option<String>,
+    pub last_refresh: Option<std::time::Instant>,
 }
 
 impl Default for OllamaPanel {
@@ -92,6 +93,7 @@ impl Default for OllamaPanel {
             models: Vec::new(),
             pull: None,
             notice: None,
+            last_refresh: None,
         }
     }
 }
@@ -578,6 +580,7 @@ impl App {
             if let Ok(mut p) = state.lock() {
                 p.running = Some(running);
                 p.models = models;
+                p.last_refresh = Some(std::time::Instant::now());
             }
         });
     }

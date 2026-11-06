@@ -364,8 +364,19 @@ impl OllamaMgr {
 
     pub async fn status(&self) -> bool {
         let url = self.endpoint("/api/version");
+        let client = match reqwest::Client::builder()
+            .timeout(Duration::from_secs(3))
+            .build()
+        {
+            Ok(c) => c,
+            Err(_) => return false,
+        };
         matches!(
-            reqwest::get(url).await.map(|r| r.status().is_success()),
+            client
+                .get(url)
+                .send()
+                .await
+                .map(|r| r.status().is_success()),
             Ok(true)
         )
     }
@@ -401,8 +412,9 @@ impl OllamaMgr {
     }
 
     pub async fn stop(&self) -> Result<String, String> {
-        let text = std::fs::read_to_string(pid_file())
-            .map_err(|_| "no pid file — server not managed by tuiai".to_string())?;
+        let text = std::fs::read_to_string(pid_file()).map_err(|_| {
+            "no pid file — server not managed by tuiai (stop it yourself: `pkill -f 'ollama serve'`, or `sudo snap stop ollama` for snap service)".to_string()
+        })?;
         let pid: i32 = text
             .trim()
             .parse()
