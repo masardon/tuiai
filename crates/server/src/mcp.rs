@@ -91,7 +91,17 @@ async fn call_tool(name: &str, args: &Value, build: bool) -> Result<Value, Strin
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let cfg = tuiai_core::config::Config::load();
     let ctx = ToolCtx::new(cwd, build, cfg.max_file_chars, cfg.max_tool_result);
+    let write_call =
+        tools::needs_build_mode(name, args) || (build && !tools::is_safe_call(name, args, build));
     let result = tools::dispatch(&ctx, name, args).await;
+    if write_call {
+        tuiai_core::audit::record(
+            if build { "build" } else { "plan" },
+            name,
+            if result.is_ok() { "ok" } else { "error" },
+            args,
+        );
+    }
     match result {
         Ok(out) => Ok(json!({
             "content": [{"type": "text", "text": out.text}],

@@ -247,7 +247,7 @@ Tools are **read-only by default** (plan-safe). To expose write tools:
 TUIAI_MCP_BUILD=1 tuiai mcp
 ```
 
-Implements `initialize`, `tools/list`, `tools/call`, and `ping` over JSON-RPC on stdio.
+Implements `initialize`, `tools/list`, `tools/call`, and `ping` over JSON-RPC on stdio. Write-capable calls are recorded to `mcp-audit.jsonl` (timestamp, tool, mode, outcome, args digest) in the config dir; the HTTP daemon exposes the same log at `GET /mcp/approvals`.
 
 ## Backends
 
@@ -322,6 +322,7 @@ tuiai import --from /path/to/dir   # config + skills + full history DB
 - **BUILD mode** (`Ctrl+T` or `/build`): writes allowed, cwd-sandboxed (`write_file`/`edit_file` — including **dangling-symlink escape protection**), batch confirmation with **full argument preview, default No**. Read-only tools run automatically.
 - `fetch_url` blocks private/link-local/CGNAT addresses **on every redirect hop** (SSRF guard; `TUIAI_FETCH_ALLOW_PRIVATE=1` overrides). Secrets paths (`.ssh/`, `.env`, `id_rsa`, the config itself) are unreadable by tools in any mode.
 - Hard iteration cap + identical-batch repeat stop + 3-consecutive-failure stop — the loop cannot run away.
+- Panics append to `crash.log` in the config dir (override with `TUIAI_CRASH_LOG`) instead of vanishing with the terminal.
 - Terminal-safe rendering: fetched web content cannot inject ANSI/OSC escapes (the TUI renders text as cells).
 
 ## Tools
@@ -383,7 +384,7 @@ tuiai sessions search "database migration"
 tuiai sessions rename <id> "new title"
 tuiai sessions delete <id>          # --yes to skip the prompt
 tuiai sessions export [id] --out session.md
-tuiai backup                        # VACUUM INTO; keeps the last 5
+tuiai backup                        # VACUUM INTO; keeps the last N (backup_retention, default 5)
 tuiai usage                         # tokens by model
 ```
 
@@ -398,7 +399,7 @@ tuiai config set max_iterations 80
 tuiai config set compact_at 0.85
 ```
 
-Key settings: `backend`, `backends.*`, `tools_enabled`, `max_iterations` (50), `compact_at` (0.8 — auto-compaction threshold of the model's window), `ollama_no_think` (true), `ollama_keep_alive` ("2h"), `stream_idle_timeout` (240s), `retries` (3), `token` (HTTP daemon auth), `sidebar` (true — todo/info panel).
+Key settings: `backend`, `backends.*`, `tools_enabled`, `max_iterations` (50), `compact_at` (0.8 — auto-compaction threshold of the model's window), `ollama_no_think` (true), `ollama_keep_alive` ("2h"), `stream_idle_timeout` (240s), `retries` (3), `token` (HTTP daemon auth), `sidebar` (true — todo/info panel), `backup_retention` (5 — `tuiai backup` keeps this many snapshots).
 
 Environment overrides:
 
@@ -420,7 +421,7 @@ Uninstall with `./uninstall.sh`; add `--purge` to also delete config, history, b
 ## Development
 
 ```bash
-cargo test --workspace     # 114 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
+cargo test --workspace     # 119 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 

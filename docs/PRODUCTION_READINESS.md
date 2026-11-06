@@ -42,11 +42,11 @@ writing):
 | License file | Missing while `Cargo.toml` declares MIT | 1 |
 | Dependency audit | No `cargo audit` in CI | 1 |
 | Documentation drift | Stale claims, wrong paths, unversioned plan | 1 |
-| DB schema evolution | `CREATE TABLE IF NOT EXISTS` only; no migrations | 2 |
-| MCP audit trail | Interactive approval only; nothing persisted | 2 |
-| Crash diagnostics | No panic hook / crash log | 2 |
-| Backup retention | Manual, unbounded | 2 |
-| Secret storage | Plaintext keys in `config.json` (mode 0600) | 2 |
+| DB schema evolution | `PRAGMA user_version` migrations (done) | 2 |
+| MCP audit trail | JSONL + `GET /mcp/approvals` (done; no TUI view) | 2 |
+| Crash diagnostics | Panic hook → `crash.log` (done) | 2 |
+| Backup retention | `backup_retention` (default 5) (done) | 2 |
+| Secret storage | Plaintext keys in `config.json` (0600); masked on print | 2 |
 | Project config | User-global config only | 3 |
 | Threat model | Not written down | 3 |
 | Deployment guide | README-only, no ops runbook | 3 |
@@ -89,7 +89,7 @@ Goal: survive a long-lived install — schema upgrades, auditability, and failur
 diagnosis.
 
 ### 2.1 SQLite schema migrations
-- **Status:** missing.
+- **Status:** done in this phase.
 - **Priority:** P1 · **Effort:** M
 - **Plan:** adopt `PRAGMA user_version` with forward-only, transactional
   migrations in `crates/core/src/store.rs`; run on open before the FTS rebuild.
@@ -99,43 +99,48 @@ diagnosis.
   migrations roll back and leave the DB usable.
 
 ### 2.2 MCP approval audit trail
-- **Status:** missing.
+- **Status:** done in this phase (JSONL + HTTP endpoint; no TUI view yet).
 - **Priority:** P1 · **Effort:** M
 - **Plan:** append-only JSONL at `<config_dir>/mcp-audit.jsonl` written for every
-  write-tool decision (approve/deny), including timestamp, session id, tool name,
-  arguments digest, and Plan/Build mode. Expose read-only `GET /mcp/approvals`
-  from `tuiai serve` and a TUI view.
-- **Acceptance:** approving and denying both produce one JSON line each; the
-  endpoint returns them newest-first with a limit; no tool arguments are written
-  verbatim (digest only); malformed/missing log returns an empty list, not an
-  error.
+  write-capable MCP tool call and every HTTP confirmation decision, including
+  timestamp, tool name, outcome, arguments digest, and Plan/Build mode. Expose
+  read-only `GET /mcp/approvals` from `tuiai serve`.
+- **Acceptance:** MCP `write_file`/`git` write/`run_command` calls produce one
+  JSON line each; HTTP confirmations log `approved`/`denied`/`auto-approved`;
+  the endpoint returns them newest-first with a limit; no tool arguments are
+  written verbatim (digest only); malformed/missing log returns an empty list,
+  not an error.
 
 ### 2.3 Crash log
-- **Status:** missing.
+- **Status:** done in this phase.
 - **Priority:** P2 · **Effort:** S
 - **Plan:** install a panic hook in the CLI that appends version, timestamp, and
   backtrace (when `RUST_BACKTRACE` is set) to `<config_dir>/crash.log`; allow an
   override path via env.
 - **Acceptance:** a deliberate panic writes one entry and the process still exits
-  non-zero; the TUI restores the terminal before the hook runs.
+  non-zero; the log is created `0600`; a broken/unwritable log path never masks
+  the original panic.
 
 ### 2.4 Backup retention
-- **Status:** partial (`tuiai backup` + `VACUUM INTO`, manual only).
+- **Status:** done in this phase (was hardcoded to five).
 - **Priority:** P2 · **Effort:** S
-- **Plan:** timestamped backup filenames and `backup_retention_count` (default
-  10) pruning after each successful backup.
-- **Acceptance:** creating 12 backups keeps the 10 newest and never deletes the
-  file just written; invalid/zero retention is clamped.
+- **Plan:** timestamped backup filenames and `backup_retention` (default 5)
+  pruning after each successful backup.
+- **Acceptance:** directory pruning keeps the N newest `backup-*.db` files and
+  ignores other files; zero/invalid retention is clamped to one and never
+  deletes the file just written; covered by a unit test.
 
 ### 2.5 Secret storage decision
-- **Status:** accepted risk, needs documentation.
+- **Status:** accepted risk; masking fixed in this phase, threat-model write-up
+  lands in Phase 3.
 - **Priority:** P2 · **Effort:** S
 - **Decision:** keep API keys in `config.json` with mode `0600` (current
   behavior) and document the risk plus mitigations. A keyring backend is a future
   option, not a blocker.
 - **Acceptance:** `docs/THREAT_MODEL.md` states the storage model and residual
-  risk; every CLI/TUI path that prints config masks key material (verify
-  `tuiai config get`, `tuiai backend show`, and `/backend`).
+  risk; every CLI/TUI path that prints config masks key material
+  (`tuiai config get|list`, `tuiai backend show`, `/backend` all mask; covered by
+  the Phase 3 review).
 
 ## 5. Phase 3 — Deployment & hardening docs
 

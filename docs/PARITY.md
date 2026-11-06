@@ -41,7 +41,7 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 - [x] Untrusted-data framing rule in TOOL_RULES (prompt-injection mitigation)
 
 ### Sessions
-- [x] SQLite + FTS5 (phrase-quoted MATCH, LIKE fallback), workspace-scoped (git-root anchor), auto-resume, named/tagged sessions, load/list/rename/delete, undo pair, VACUUM INTO backup (keeps last 5)
+- [x] SQLite + FTS5 (phrase-quoted MATCH, LIKE fallback), workspace-scoped (git-root anchor), auto-resume, named/tagged sessions, load/list/rename/delete, undo pair, VACUUM INTO backup (keeps `backup_retention`, default 5), forward-only `PRAGMA user_version` migrations
 - [x] CLI: `tuiai sessions list|search|rename|delete|export`, `tuiai backup`, `tuiai usage`
 
 ### Surfaces
@@ -51,8 +51,8 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 - [x] TUI backend manager (list/add/edit/delete, preset picker, masked keys), actionable help (Enter runs commands), session search/delete, `/copy` + Ctrl+Y (OSC52 or native clipboard tools), `/rename`, `/export`
 - [x] TUI todo/info sidebar (80/20 split, F2 or /sidebar): context tokens + % bar vs model window, model-managed checklist via `todo_write` tool (`Todos` event), per-turn tool activity, backend/model/mode/elapsed — fixed the blank-transcript scroll bug (u16::MAX overshoot) with true bottom-anchored scrolling and corrected PgUp/PgDn/wheel direction
 - [x] CLI JSON-lines (`tuiai run -j`) with proper exit codes (Fatal/TurnEnd ok=false → 1)
-- [x] HTTP daemon (`tuiai serve`): SSE /chat + /confirm/{id} + /models + /sessions + /health, bearer-token auth (auto-generated)
-- [x] MCP stdio server (`tuiai mcp`): initialize, tools/list, tools/call, ping — plan-safe by default, TUIAI_MCP_BUILD=1 for writes
+- [x] HTTP daemon (`tuiai serve`): SSE /chat + /confirm/{id} + /models + /sessions + /health + /mcp/approvals, bearer-token auth (auto-generated); confirmation decisions land in `mcp-audit.jsonl`
+- [x] MCP stdio server (`tuiai mcp`): initialize, tools/list, tools/call, ping — plan-safe by default, TUIAI_MCP_BUILD=1 for writes; write-capable calls are audited (tool/mode/outcome/args digest)
 
 ### Skills & docs pipeline
 - [x] 40 bundled skills embedded at build time (core `skills` module), `tuiai skills seed|list|show`, `--skill` flag, TUI `/skills` popup (Enter toggle per session, `p` preview, `s` seed; active skills listed in the sidebar; `/new` clears them)
@@ -63,7 +63,8 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 - [x] `tuiai update` — GitHub Releases, SHA-256 verification, atomic swap with .bak
 - [x] install.sh (platform detection, checksum verify, PATH marker) and uninstall.sh (`--purge`)
 - [x] docs/SOAK.md long-run checklist
-- [x] CI (fmt + clippy -D warnings + tests) and release matrix (musl x64/arm64, android, macOS both)
+- [x] CI (fmt + clippy -D warnings + tests + `cargo audit`, weekly advisory scan) and release matrix (musl x64/arm64, android, macOS both)
+- [x] Crash log (`crash.log`, `TUIAI_CRASH_LOG` override) and MIT LICENSE file
 
 ## Deliberately cut (per the lean decision)
 Office/PDF reading · weather tool · `test` tool (run_command covers it) · EN/ID chat gating · persistent checkpoints/auto-continue · done-claim guard/auto-verify/mutation ledger · gather-then-execute nudges · smart paste · folding/pager/process modes · model prefetch daemon · auto-router · TTS/share · pinning/prune · Bing parser · /expand.

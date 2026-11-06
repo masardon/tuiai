@@ -411,6 +411,8 @@ pub struct Config {
     pub verify_tls: bool,
     #[serde(default = "d_true")]
     pub sidebar: bool,
+    #[serde(default = "d_backup_retention")]
+    pub backup_retention: usize,
 }
 
 fn d_backend() -> String {
@@ -461,6 +463,9 @@ fn d_ctx_window() -> u64 {
 }
 fn d_think_budget() -> u64 {
     8000
+}
+fn d_backup_retention() -> usize {
+    5
 }
 
 impl Default for Config {

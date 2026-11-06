@@ -111,7 +111,49 @@ enum ConfigCmd {
     List {},
 }
 
+fn install_crash_log() {
+    let path = std::env::var("TUIAI_CRASH_LOG")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| tuiai_core::config::config_dir().join("crash.log"));
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        tuiai_core::config::Config::ensure_dir();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_else(|| "unknown".into());
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(|s| s.as_str()))
+            .unwrap_or("non-string panic payload");
+        let backtrace = std::backtrace::Backtrace::capture();
+        let entry = format!(
+            "[{}] tuiai {} panic at {location}: {message}\n{backtrace}\n",
+            tuiai_core::util::now_ts(),
+            env!("CARGO_PKG_VERSION"),
+        );
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        if let Ok(mut file) = opts.open(&path) {
+            let _ = file.write_all(entry.as_bytes());
+        }
+        previous(info);
+    }));
+}
+
 fn main() {
+    install_crash_log();
     let cli = Cli::parse();
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
     rt.block_on(async_main(cli));
@@ -314,7 +356,16 @@ async fn config_cmd(cmd: ConfigCmd) {
         ConfigCmd::Get { key } => {
             let cfg = tuiai_core::config::Config::load();
             match cfg.get_path(&key) {
-                Some(v) => println!("{}", serde_json::to_string(&v).unwrap()),
+                Some(v) => {
+                    let v = if key == "api_key" || key.ends_with(".api_key") {
+                        serde_json::json!(tuiai_core::util::mask_key(
+                            v.as_str().unwrap_or_default()
+                        ))
+                    } else {
+                        v
+                    };
+                    println!("{}", serde_json::to_string(&v).unwrap())
+                }
                 None => {
                     eprintln!("unknown key: {key}");
                     std::process::exit(1);

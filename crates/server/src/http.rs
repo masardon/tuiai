@@ -14,12 +14,18 @@ use tokio::sync::{oneshot, Mutex};
 
 use tuiai_core::agent::Agent;
 use tuiai_core::config::Config;
-use tuiai_core::protocol::{AgentEvent, ConfirmDecision};
+use tuiai_core::protocol::{AgentEvent, ConfirmCall, ConfirmDecision};
+
+pub struct PendingConfirm {
+    pub tx: oneshot::Sender<bool>,
+    pub calls: Vec<ConfirmCall>,
+    pub build: bool,
+}
 
 #[derive(Clone)]
 pub struct AppState {
     pub cfg: Arc<Mutex<Config>>,
-    pub confirms: Arc<Mutex<HashMap<u64, oneshot::Sender<bool>>>>,
+    pub confirms: Arc<Mutex<HashMap<u64, PendingConfirm>>>,
 }
 
 #[derive(Deserialize)]
@@ -66,6 +72,7 @@ pub async fn serve(mut cfg: Config, port: u16, token_arg: Option<String>) -> Res
         .route("/health", get(health))
         .route("/models", get(models))
         .route("/sessions", get(sessions))
+        .route("/mcp/approvals", get(approvals))
         .route("/chat", post(chat))
         .route("/confirm/:id", post(confirm))
         .with_state(state);
@@ -125,6 +132,16 @@ async fn sessions(
     Ok(Json(json!({"sessions": items})))
 }
 
+async fn approvals(
+    state: axum::extract::State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    if check_auth(&state, &headers).await != StatusCode::OK {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(Json(json!({"approvals": tuiai_core::audit::read(200)})))
+}
+
 async fn chat(
     state: axum::extract::State<AppState>,
     headers: HeaderMap,
@@ -145,33 +162,43 @@ async fn chat(
         agent.new_session(Some(tag), &body.prompt.chars().take(60).collect::<String>());
     }
     let auto_approve = body.auto_approve.unwrap_or(false);
+    let build = agent.build_mode;
     let (ev_tx, ev_rx) = tokio::sync::mpsc::channel::<AgentEvent>(256);
     let (confirm_tx, confirm_rx) = tokio::sync::mpsc::channel::<ConfirmDecision>(8);
     let confirms = state.confirms.clone();
     tokio::spawn(async move {
         let _ = agent.run_turn(&body.prompt, ev_tx, Some(confirm_rx)).await;
     });
-    let stream = async_stream(ev_rx, confirm_tx, confirms, auto_approve);
+    let stream = async_stream(ev_rx, confirm_tx, confirms, auto_approve, build);
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
 fn async_stream(
     mut ev_rx: tokio::sync::mpsc::Receiver<AgentEvent>,
     confirm_tx: tokio::sync::mpsc::Sender<ConfirmDecision>,
-    confirms: Arc<Mutex<HashMap<u64, oneshot::Sender<bool>>>>,
+    confirms: Arc<Mutex<HashMap<u64, PendingConfirm>>>,
     auto_approve: bool,
+    build: bool,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     async_stream::stream! {
         while let Some(ev) = ev_rx.recv().await {
-            if let AgentEvent::ConfirmRequired { id, .. } = &ev {
+            if let AgentEvent::ConfirmRequired { id, calls } = &ev {
                 if auto_approve {
+                    for call in calls {
+                        tuiai_core::audit::record(
+                            if build { "build" } else { "plan" },
+                            &call.name,
+                            "auto-approved",
+                            &call.args,
+                        );
+                    }
                     let _ = confirm_tx.send(ConfirmDecision { id: *id, approved: true, always: false }).await;
                     let text = serde_json::to_string(&ev).unwrap_or_default();
                     yield Ok(Event::default().event("agent").data(text));
                     continue;
                 }
                 let (tx, rx) = oneshot::channel();
-                confirms.lock().await.insert(*id, tx);
+                confirms.lock().await.insert(*id, PendingConfirm { tx, calls: calls.clone(), build });
                 let confirm_tx = confirm_tx.clone();
                 let id_clone = *id;
                 tokio::spawn(async move {
@@ -205,8 +232,17 @@ async fn confirm(
     }
     let sender = state.confirms.lock().await.remove(&id);
     match sender {
-        Some(tx) => {
-            let _ = tx.send(body.approved);
+        Some(pending) => {
+            let outcome = if body.approved { "approved" } else { "denied" };
+            for call in &pending.calls {
+                tuiai_core::audit::record(
+                    if pending.build { "build" } else { "plan" },
+                    &call.name,
+                    outcome,
+                    &call.args,
+                );
+            }
+            let _ = pending.tx.send(body.approved);
             Ok(Json(json!({"ok": true})))
         }
         None => Err(StatusCode::NOT_FOUND),

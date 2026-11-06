@@ -18,20 +18,49 @@ pub struct Store {
     pub fts_enabled: bool,
 }
 
+const SCHEMA_VERSION: i64 = 1;
+
+const SCHEMA_V1: &str = "CREATE TABLE IF NOT EXISTS conversations(
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        workspace TEXT NOT NULL DEFAULT '',
+        tag TEXT,
+        model TEXT NOT NULL DEFAULT '',
+        created INTEGER NOT NULL,
+        updated INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS messages(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        conv_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        tool_json TEXT,
+        ts INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_msgs_conv ON messages(conv_id);
+    CREATE TABLE IF NOT EXISTS usage_log(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        model TEXT NOT NULL,
+        input INTEGER NOT NULL,
+        output INTEGER NOT NULL,
+        conv_id TEXT);";
+
 impl Store {
     pub fn open() -> Store {
-        let path = crate::config::db_file();
+        Self::open_path(&crate::config::db_file())
+    }
+
+    fn open_path(path: &Path) -> Store {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let conn = Connection::open(&path).expect("open history db");
+        let conn = Connection::open(path).expect("open history db");
         let _ = conn.pragma_update(None, "journal_mode", "WAL");
         let _ = conn.pragma_update(None, "busy_timeout", 10_000);
         let _ = conn.pragma_update(None, "secure_delete", "ON");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
         }
         let mut store = Store {
             conn,
@@ -41,34 +70,23 @@ impl Store {
         store
     }
 
+    fn migrate(&mut self) -> rusqlite::Result<()> {
+        let current: i64 = self
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if current >= SCHEMA_VERSION {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        if current < 1 {
+            tx.execute_batch(SCHEMA_V1)?;
+        }
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        tx.commit()
+    }
+
     fn init(&mut self) {
-        self.conn
-            .execute_batch(
-                "CREATE TABLE IF NOT EXISTS conversations(
-                    id TEXT PRIMARY KEY,
-                    title TEXT NOT NULL,
-                    workspace TEXT NOT NULL DEFAULT '',
-                    tag TEXT,
-                    model TEXT NOT NULL DEFAULT '',
-                    created INTEGER NOT NULL,
-                    updated INTEGER NOT NULL);
-                CREATE TABLE IF NOT EXISTS messages(
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    conv_id TEXT NOT NULL,
-                    role TEXT NOT NULL,
-                    content TEXT NOT NULL,
-                    tool_json TEXT,
-                    ts INTEGER NOT NULL);
-                CREATE INDEX IF NOT EXISTS idx_msgs_conv ON messages(conv_id);
-                CREATE TABLE IF NOT EXISTS usage_log(
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    ts INTEGER NOT NULL,
-                    model TEXT NOT NULL,
-                    input INTEGER NOT NULL,
-                    output INTEGER NOT NULL,
-                    conv_id TEXT);",
-            )
-            .expect("schema");
+        self.migrate().expect("schema migration");
         let fts = self.conn.execute_batch(
             "CREATE VIRTUAL TABLE IF NOT EXISTS msg_fts USING fts5(content, content='messages', content_rowid='id');
              CREATE TRIGGER IF NOT EXISTS msgs_ai AFTER INSERT ON messages BEGIN
@@ -381,26 +399,8 @@ impl Store {
         self.conn
             .execute("VACUUM INTO ?1", params![out.to_string_lossy()])
             .map_err(|e| e.to_string())?;
-        let mut backups: Vec<PathBuf> = std::fs::read_dir(crate::config::config_dir())
-            .map(|rd| {
-                rd.flatten()
-                    .map(|e| e.path())
-                    .filter(|p| {
-                        p.file_name()
-                            .map(|n| {
-                                n.to_string_lossy().starts_with("backup-")
-                                    && n.to_string_lossy().ends_with(".db")
-                            })
-                            .unwrap_or(false)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        backups.sort();
-        while backups.len() > 5 {
-            let oldest = backups.remove(0);
-            let _ = std::fs::remove_file(oldest);
-        }
+        let keep = crate::config::Config::load().backup_retention;
+        prune_backups(&crate::config::config_dir(), keep);
         Ok(out)
     }
 
@@ -463,6 +463,32 @@ pub fn workspace_root(cwd: &Path) -> Option<PathBuf> {
         cur = d.parent();
     }
     None
+}
+
+fn is_backup(path: &Path) -> bool {
+    path.file_name()
+        .map(|name| {
+            let name = name.to_string_lossy();
+            name.starts_with("backup-") && name.ends_with(".db")
+        })
+        .unwrap_or(false)
+}
+
+fn prune_backups(dir: &Path, keep: usize) {
+    let mut backups: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|entry| entry.path())
+                .filter(|path| is_backup(path))
+                .collect()
+        })
+        .unwrap_or_default();
+    backups.sort();
+    let keep = keep.max(1);
+    while backups.len() > keep {
+        let oldest = backups.remove(0);
+        let _ = std::fs::remove_file(oldest);
+    }
 }
 
 #[cfg(test)]
@@ -532,6 +558,97 @@ mod tests {
         assert!(s.undo_last_pair(&id));
         assert!(s.get_msgs(&id).is_empty());
         assert!(!s.undo_last_pair(&id));
+    }
+
+    #[test]
+    fn migrates_legacy_db_and_preserves_rows() {
+        let dir = std::env::temp_dir().join(format!(
+            "tuiai-migrate-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .subsec_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("history.db");
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(SCHEMA_V1).unwrap();
+            conn.execute_batch(
+                "INSERT INTO conversations(id,title,workspace,tag,model,created,updated)
+                    VALUES ('c1','old','/ws',NULL,'m',1,2);
+                 INSERT INTO messages(conv_id,role,content,tool_json,ts)
+                    VALUES ('c1','user','hello',NULL,3);
+                 PRAGMA user_version = 0;",
+            )
+            .unwrap();
+        }
+        let store = Store::open_path(&db);
+        let version: i64 = store
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        assert_eq!(
+            store.get_msgs("c1"),
+            vec![("user".to_string(), "hello".to_string())]
+        );
+        assert_eq!(store.last_conv_in_workspace("/ws").unwrap().id, "c1");
+        drop(store);
+
+        let reopened = Store::open_path(&db);
+        let version: i64 = reopened
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        assert_eq!(reopened.get_msgs("c1").len(), 1);
+    }
+
+    #[test]
+    fn prunes_old_backups_and_ignores_other_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "tuiai-prune-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .subsec_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 1..=7 {
+            std::fs::write(dir.join(format!("backup-2026010{i}-000000.db")), "x").unwrap();
+        }
+        std::fs::write(dir.join("config.json"), "{}").unwrap();
+        std::fs::write(dir.join("history.db"), "").unwrap();
+
+        prune_backups(&dir, 3);
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("backup-"))
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            vec![
+                "backup-20260105-000000.db",
+                "backup-20260106-000000.db",
+                "backup-20260107-000000.db",
+            ]
+        );
+        assert!(dir.join("config.json").exists());
+        assert!(dir.join("history.db").exists());
+
+        prune_backups(&dir, 0);
+        let backups = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("backup-"))
+            .count();
+        assert_eq!(backups, 1);
     }
 
     #[test]
