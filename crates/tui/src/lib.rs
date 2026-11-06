@@ -627,8 +627,7 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             KeyCode::Right => app.input.move_word_right(),
             KeyCode::Char('c') | KeyCode::Char('C') => {
                 if app.turn_active {
-                    let stop = app.agent.lock().await.stop.clone();
-                    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                    app.stop.store(true, std::sync::atomic::Ordering::SeqCst);
                     app.push_system("[cancelling turn…]");
                 } else if app
                     .last_ctrl_c

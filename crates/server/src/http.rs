@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use axum::extract::Path;
@@ -16,10 +17,17 @@ use tuiai_core::agent::Agent;
 use tuiai_core::config::Config;
 use tuiai_core::protocol::{AgentEvent, ConfirmCall, ConfirmDecision};
 
+static CHAT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+pub fn confirm_key(chat: u64, id: u64) -> u64 {
+    (chat << 32) | (id & 0xFFFF_FFFF)
+}
+
 pub struct PendingConfirm {
     pub tx: oneshot::Sender<bool>,
     pub calls: Vec<ConfirmCall>,
     pub build: bool,
+    pub orig_id: u64,
 }
 
 #[derive(Clone)]
@@ -163,13 +171,14 @@ async fn chat(
     }
     let auto_approve = body.auto_approve.unwrap_or(false);
     let build = agent.build_mode;
+    let chat_id = CHAT_SEQ.fetch_add(1, Ordering::Relaxed);
     let (ev_tx, ev_rx) = tokio::sync::mpsc::channel::<AgentEvent>(256);
     let (confirm_tx, confirm_rx) = tokio::sync::mpsc::channel::<ConfirmDecision>(8);
     let confirms = state.confirms.clone();
     tokio::spawn(async move {
         let _ = agent.run_turn(&body.prompt, ev_tx, Some(confirm_rx)).await;
     });
-    let stream = async_stream(ev_rx, confirm_tx, confirms, auto_approve, build);
+    let stream = async_stream(ev_rx, confirm_tx, confirms, auto_approve, build, chat_id);
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
@@ -179,6 +188,7 @@ fn async_stream(
     confirms: Arc<Mutex<HashMap<u64, PendingConfirm>>>,
     auto_approve: bool,
     build: bool,
+    chat_id: u64,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     async_stream::stream! {
         while let Some(ev) = ev_rx.recv().await {
@@ -198,14 +208,22 @@ fn async_stream(
                     continue;
                 }
                 let (tx, rx) = oneshot::channel();
-                confirms.lock().await.insert(*id, PendingConfirm { tx, calls: calls.clone(), build });
+                let orig_id = *id;
+                let key = confirm_key(chat_id, orig_id);
+                confirms.lock().await.insert(key, PendingConfirm { tx, calls: calls.clone(), build, orig_id });
                 let confirm_tx = confirm_tx.clone();
-                let id_clone = *id;
                 tokio::spawn(async move {
                     if let Ok(approved) = rx.await {
-                        let _ = confirm_tx.send(ConfirmDecision { id: id_clone, approved, always: false }).await;
+                        let _ = confirm_tx.send(ConfirmDecision { id: orig_id, approved, always: false }).await;
                     }
                 });
+                let mut fwd = ev.clone();
+                if let AgentEvent::ConfirmRequired { id, .. } = &mut fwd {
+                    *id = key;
+                }
+                let text = serde_json::to_string(&fwd).unwrap_or_default();
+                yield Ok(Event::default().event("agent").data(text));
+                continue;
             }
             let text = serde_json::to_string(&ev).unwrap_or_default();
             yield Ok(Event::default().event("agent").data(text));
@@ -246,5 +264,18 @@ async fn confirm(
             Ok(Json(json!({"ok": true})))
         }
         None => Err(StatusCode::NOT_FOUND),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirm_keys_are_namespaced_per_chat() {
+        assert_ne!(confirm_key(1, 1), confirm_key(2, 1));
+        assert_eq!(confirm_key(1, 1), (1 << 32) | 1);
+        assert_eq!(confirm_key(3, 7), (3 << 32) | 7);
+        assert_eq!(confirm_key(2, 1) & 0xFFFF_FFFF, 1);
     }
 }

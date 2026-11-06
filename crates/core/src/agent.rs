@@ -75,6 +75,10 @@ impl Agent {
             .unwrap_or_default()
     }
 
+    pub fn stop_handle(&self) -> Arc<AtomicBool> {
+        self.stop.clone()
+    }
+
     pub fn ensure_session(&mut self, tag: Option<&str>) -> Option<String> {
         if self.conv_id.is_some() {
             return None;
@@ -544,16 +548,27 @@ impl Agent {
             let mut approved = self.auto_approve_turn;
             if !approved {
                 if let Some(rx) = confirm_rx {
-                    while let Some(decision) = rx.recv().await {
-                        if decision.id != confirm_id {
-                            continue;
+                    approved = loop {
+                        tokio::select! {
+                            decision = rx.recv() => {
+                                let Some(decision) = decision else {
+                                    break false;
+                                };
+                                if decision.id != confirm_id {
+                                    continue;
+                                }
+                                if decision.always {
+                                    self.auto_approve_turn = true;
+                                }
+                                break decision.approved;
+                            }
+                            _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {
+                                if self.stop.load(Ordering::Relaxed) {
+                                    break false;
+                                }
+                            }
                         }
-                        if decision.always {
-                            self.auto_approve_turn = true;
-                        }
-                        approved = decision.approved;
-                        break;
-                    }
+                    };
                 }
             }
             let _ = approved;

@@ -340,6 +340,7 @@ impl BackendForm {
 
 pub struct App {
     pub agent: Arc<tokio::sync::Mutex<Agent>>,
+    pub stop: Arc<std::sync::atomic::AtomicBool>,
     pub transcript: Vec<Line<'static>>,
     pub input: crate::input::Input,
     pub input_history: Vec<String>,
@@ -398,6 +399,7 @@ pub fn append_rendered_assistant(transcript: &mut Vec<Line<'static>>, buf: &str)
 impl App {
     pub fn new(cfg: Config) -> App {
         let agent = Agent::new(cfg);
+        let stop = agent.stop_handle();
         let window = agent.provider.window(&agent.cfg);
         let backend_label = agent.cfg.backend.clone();
         let model_label = agent.provider.model();
@@ -407,6 +409,7 @@ impl App {
         let msg_count = agent.messages.len();
         let mut app = App {
             agent: Arc::new(tokio::sync::Mutex::new(agent)),
+            stop,
             transcript: vec![],
             input: crate::input::Input::new(),
             input_history: vec![],

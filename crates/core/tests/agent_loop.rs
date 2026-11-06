@@ -280,3 +280,67 @@ async fn todo_write_emits_todos_event() {
     assert_eq!(todos.lock().unwrap().len(), 3);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test]
+#[allow(clippy::field_reassign_with_default, clippy::await_holding_lock)]
+async fn stop_flag_aborts_confirm_wait() {
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("tuiai-agent4-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+    let write_args = serde_json::json!({"path": "out.txt", "content": "x"}).to_string();
+    let round1 = sse(&[
+        tool_call_delta(0, "call_1", "write_file", &write_args),
+        finish("tool_calls"),
+        "data: [DONE]".to_string(),
+    ]);
+    let round2 = sse(&[delta("gave up"), finish("stop"), "data: [DONE]".to_string()]);
+    let base = mock_server(vec![round1, round2]).await;
+
+    let mut cfg = tuiai_core::config::Config::default();
+    cfg.backend = "mock".into();
+    cfg.backends.insert(
+        "mock".into(),
+        tuiai_core::config::BackendProfile {
+            base_url: base,
+            model: "test-model".into(),
+            api_key: "sk-x".into(),
+            kind: Some("openai".into()),
+            reasoning_effort: None,
+            max_tokens: None,
+        },
+    );
+    cfg.retries = 1;
+    cfg.tools_enabled = true;
+    let mut agent = Agent::new(cfg);
+    agent.workspace = None;
+    std::env::set_current_dir(&dir).unwrap();
+
+    let stop = agent.stop_handle();
+    let (ev_tx, mut ev_rx) = mpsc::channel(128);
+    let (_confirm_tx, confirm_rx) = mpsc::channel(4);
+    tokio::spawn(async move { agent.run_turn("write it", ev_tx, Some(confirm_rx)).await });
+
+    let mut declined = false;
+    let mut turn_ended = false;
+    while let Some(ev) = ev_rx.recv().await {
+        match ev {
+            AgentEvent::ConfirmRequired { .. } => {
+                stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            AgentEvent::ToolResult { ok, result, .. } => {
+                if !ok && result.contains("declined") {
+                    declined = true;
+                }
+            }
+            AgentEvent::TurnEnd { .. } => turn_ended = true,
+            _ => {}
+        }
+    }
+    assert!(declined, "stop during confirm should decline the batch");
+    assert!(turn_ended, "turn should end instead of hanging");
+    assert!(!dir.join("out.txt").exists(), "nothing should be written");
+    std::fs::remove_dir_all(&dir).ok();
+}
