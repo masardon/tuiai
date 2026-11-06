@@ -203,10 +203,6 @@ impl Input {
         !self.text.contains('\n')
     }
 
-    pub fn line_count(&self) -> u16 {
-        self.text.lines().count() as u16
-    }
-
     pub fn cursor_pos(&self, inner_w: u16) -> (u16, u16) {
         let w = inner_w.max(1) as usize;
         let mut x = 0usize;
@@ -231,6 +227,31 @@ impl Input {
             y += 1;
         }
         (x as u16, y as u16)
+    }
+
+    pub fn rows(&self, inner_w: u16) -> u16 {
+        let w = inner_w.max(1) as usize;
+        let mut rows = 1usize;
+        let mut x = 0usize;
+        for c in self.text.chars() {
+            if c == '\n' {
+                rows += 1;
+                x = 0;
+            } else {
+                if x == w {
+                    rows += 1;
+                    x = 0;
+                }
+                x += 1;
+            }
+        }
+        rows as u16
+    }
+
+    pub fn scroll_to_cursor(&self, inner_w: u16, visible_h: u16) -> u16 {
+        let (_, cy) = self.cursor_pos(inner_w);
+        let vis = visible_h.max(1) as usize;
+        (cy as usize).saturating_sub(vis - 1) as u16
     }
 }
 
@@ -370,11 +391,39 @@ mod tests {
     }
 
     #[test]
-    fn line_count_matches_str() {
+    fn rows_count_wrapping_and_newlines() {
         let mut inp = Input::new();
-        assert_eq!(inp.line_count(), 0);
-        inp.insert_str("a\nb\nc");
-        assert_eq!(inp.line_count(), 3);
-        assert!(!inp.is_single_line());
+        assert_eq!(inp.rows(10), 1, "empty input is one row");
+        inp.insert_str("0123456789AB");
+        assert_eq!(inp.rows(10), 2, "12 chars on width 10 wrap to 2 rows");
+        inp.set_text("hello\nwor");
+        assert_eq!(inp.rows(10), 2);
+        inp.set_text("a\nb\nc\nd\ne\nf\ng\nh\ni\nj");
+        assert_eq!(inp.rows(80), 10);
+        inp.set_text("");
+        assert_eq!(inp.rows(10), 1);
+    }
+
+    #[test]
+    fn scroll_follows_cursor() {
+        let mut inp = Input::new();
+        inp.insert_str("l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9");
+        assert_eq!(
+            inp.scroll_to_cursor(80, 6),
+            4,
+            "cursor on row 9, 6 visible -> skip 4"
+        );
+        assert_eq!(inp.scroll_to_cursor(80, 10), 0, "all rows visible");
+        for _ in 0..3 {
+            inp.move_up();
+        }
+        assert_eq!(inp.cursor_pos(80).1, 6);
+        assert_eq!(
+            inp.scroll_to_cursor(80, 6),
+            1,
+            "cursor row 6, 6 visible -> skip 1"
+        );
+        inp.cursor = 0;
+        assert_eq!(inp.scroll_to_cursor(80, 6), 0, "cursor at top -> no scroll");
     }
 }

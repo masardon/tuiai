@@ -8,7 +8,7 @@ use crate::app::{App, Popup};
 use tuiai_core::protocol::TodoStatus;
 
 pub fn draw(f: &mut Frame, app: &mut App) {
-    let input_h = (app.input.line_count() + 2).clamp(3, 10);
+    let input_h = (app.input.rows(f.area().width.saturating_sub(2)) + 2).clamp(3, 10);
     let chunks = Layout::vertical([
         Constraint::Min(4),
         Constraint::Length(input_h),
@@ -324,18 +324,21 @@ fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_input(f: &mut Frame, app: &App, area: Rect) {
+    let inner_w = area.width.saturating_sub(2);
+    let visible_h = area.height.saturating_sub(2);
+    let (cx, cy) = app.input.cursor_pos(inner_w);
+    let skip = app.input.scroll_to_cursor(inner_w, visible_h);
     let para = Paragraph::new(app.input.text.clone())
         .block(Block::default().borders(Borders::ALL).title(Span::styled(
             " input (Enter ⏎ · Ctrl+J newline · ↑↓ history · paste multi-line) ",
             Style::default().fg(Color::DarkGray),
         )))
-        .wrap(Wrap { trim: false });
+        .wrap(Wrap { trim: false })
+        .scroll((skip, 0));
     f.render_widget(para, area);
     if let Popup::None = app.popup {
-        let inner_w = area.width.saturating_sub(2);
-        let (cx, cy) = app.input.cursor_pos(inner_w);
         let lx = (area.x + 1 + cx).min(area.right().saturating_sub(1));
-        let ly = (area.y + 1 + cy).min(area.bottom().saturating_sub(1));
+        let ly = (area.y + 1 + cy - skip).min(area.bottom().saturating_sub(1));
         f.set_cursor_position((lx, ly));
     }
 }
