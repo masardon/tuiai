@@ -12,13 +12,14 @@ failure modes seen in practice.
 ### Release binary (recommended)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/masardon/tuiai/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/masardon/tuiai/main/manage.sh | bash -s -- install
 tuiai --version
 ```
 
-`install.sh` detects the platform, downloads the matching asset, verifies it
-against `sha256sums.txt`, installs to `~/.local/bin`, and adds that directory to
-`PATH` if needed.
+`manage.sh install` detects the platform, downloads the matching release asset,
+verifies it against `sha256sums.txt`, installs to `~/.local/bin` (`$PREFIX/bin`
+on Termux), and adds that directory to `PATH` if needed. Maintainers with a
+local checkout can `./manage.sh install --local` instead.
 
 ### From source
 
@@ -236,7 +237,11 @@ tuiai update
 
 Downloads the latest release, verifies SHA-256 against `sha256sums.txt`, and
 swaps the binary atomically. The previous binary is kept next to it as
-`tuiai.bak`.
+`tuiai.bak` (`./manage.sh update` wraps the same updater).
+
+Maintainers cut releases with `./manage.sh release` (clean → bump → fmt/clippy/
+tests → release build → smoke test → `chore: release vX.Y.Z` commit → tag →
+push main + tag; CI builds and publishes the release).
 
 Manual rollback:
 
@@ -254,8 +259,8 @@ is unreachable, type a model name in the pull picker and press Enter.
 ## 10. Uninstall
 
 ```bash
-./uninstall.sh            # removes the binary and PATH marker
-./uninstall.sh --purge    # also removes config, history, backups, skills
+./manage.sh uninstall            # removes the binary and PATH marker
+./manage.sh uninstall --purge    # also removes config, history, backups, skills
 ```
 
 ## 11. Troubleshooting

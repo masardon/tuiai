@@ -61,7 +61,7 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 ### Ops
 - [x] `tuiai import` — config + skills + full history DB from termux-ai (schema-resilient; verified against a real 372-conversation install)
 - [x] `tuiai update` — GitHub Releases, SHA-256 verification, atomic swap with .bak
-- [x] install.sh (platform detection, checksum verify, PATH marker) and uninstall.sh (`--purge`)
+- [x] manage.sh — single bundle: install (from-release checksum verify / --local, Termux-aware bin dir, PATH marker), uninstall (`--purge`), release pipeline (bump → verify → build → tag → push → install), cargo shortcuts (build/clean/check/verify/run)
 - [x] docs/SOAK.md long-run checklist
 - [x] CI (fmt + clippy -D warnings + tests + `cargo audit`, weekly advisory scan) and release matrix (musl x64/arm64, android, macOS both)
 - [x] Crash log (`crash.log`, `TUIAI_CRASH_LOG` override) and MIT LICENSE file

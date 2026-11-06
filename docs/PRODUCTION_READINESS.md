@@ -31,9 +31,10 @@ writing):
   catalog and variant picker with sizes, targeting the active backend's base URL.
 - **Delivery:** release profile has `lto`, `opt-level = "s"`, `strip = true`;
   `release.yml` cross-compiles five targets (linux musl x86_64/aarch64, android
-  aarch64, darwin x86_64/aarch64) and publishes `sha256sums.txt`; `install.sh`
-  verifies checksums; `tuiai update` swaps atomically with `.bak` rollback.
-- **Verification:** `cargo fmt`, clippy `-D warnings`, and 114 tests run in CI.
+  aarch64, darwin x86_64/aarch64) and publishes `sha256sums.txt`;
+  `manage.sh install` verifies checksums; `tuiai update` swaps atomically with
+  `.bak` rollback.
+- **Verification:** `cargo fmt`, clippy `-D warnings`, and 128 tests run in CI.
 
 ## 2. Readiness gaps
 
@@ -66,8 +67,8 @@ documentation matches reality. No runtime behavior changes.
 - **Status:** already shipped (verify, do not re-implement).
 - **Priority:** P0 · **Effort:** S
 - **Acceptance:** `[profile.release] strip = true`; `release.yml` builds all five
-  targets and publishes `sha256sums.txt`; `install.sh` verifies the checksum;
-  `tuiai update` verifies against the same sums before swapping.
+  targets and publishes `sha256sums.txt`; `manage.sh install` verifies the
+  checksum; `tuiai update` verifies against the same sums before swapping.
 
 ### 1.3 Dependency audit in CI
 - **Status:** done in this phase.

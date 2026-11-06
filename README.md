@@ -9,7 +9,7 @@ A single-binary AI pair-programmer for your terminal — Rust, ratatui TUI, zero
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/masardon/tuiai/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/masardon/tuiai/main/manage.sh | bash -s -- install
 ```
 
 Or from source:
@@ -423,7 +423,7 @@ Environment overrides:
 tuiai update   # GitHub Releases, SHA-256 verified against sha256sums.txt, atomic swap with .bak
 ```
 
-Uninstall with `./uninstall.sh`; add `--purge` to also delete config, history, backups, and skills.
+Uninstall with `./manage.sh uninstall`; add `--purge` to also delete config, history, backups, and skills.
 
 ## Development
 
@@ -431,6 +431,11 @@ Uninstall with `./uninstall.sh`; add `--purge` to also delete config, history, b
 cargo test --workspace     # 128 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
+
+`./manage.sh` bundles the workflow: `build`/`clean`/`check`/`run` cargo
+shortcuts, `verify` (the CI gate: fmt --check + clippy + tests), `install
+[--local|--from-release]`, `uninstall [--purge]`, `update`, and `release`
+(bump → verify → release build → tag → push → install).
 
 Crates: `tuiai-core` (protocol · backends · tools/sandbox · agent · store · mermaid) · `tuiai-tui` · `tuiai-server` (axum + MCP) · `tuiai` (CLI).
 
