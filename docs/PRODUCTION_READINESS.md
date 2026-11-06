@@ -1,186 +1,206 @@
-# Production-Readiness Plan for TuiAi
+# Production Readiness
 
-**Version:** 1.0
-**Status:** Draft
-**Last Updated:** $(date +%Y-%m-%d)
+**Version:** 2.0
+**Status:** Active
+**Last updated:** 2026-11-06
 
-## 1. Executive Summary
+This document is the working plan for taking TuiAi from "powerful single-user tool"
+to "defensible production deployment". It records **verified** status against the
+codebase (not aspirations), ordered in three phases, with explicit acceptance
+criteria. Update it whenever a phase lands; keep claims testable.
 
-TuiAi is positioned as a "single-binary AI pair-programmer for your terminal." While it already possesses significant capabilities — including a rich TUI, backend agnosticism, agentic tooling, and session persistence — this document outlines the specific steps required to make it **production-ready** for power users, development teams, and enterprise adoption.
+## 1. Verified baseline
 
-The goal is to transition TuiAi from a feature-rich open-source tool to a robust, enterprise-grade platform that boosts productivity and supports business expansion with confidence.
+What is already production-grade today (checked against the tree at the time of
+writing):
 
-## 2. Why Production-Readiness Matters
+- **Backends:** native Ollama (`/api/chat`, NDJSON, `think`, `keep_alive`),
+  OpenAI-compatible, Anthropic, and native Gemini `v1beta` streaming.
+- **Agent runtime:** Plan/Build modes, tool-call loop with iteration cap,
+  auto-compaction, retries/backoff, empty-stream guards, usage accounting.
+- **Security boundaries (single-user):** Plan-mode command allowlist
+  (`crates/core/src/tools/plan.rs`), CWD write sandbox with symlink protection,
+  SSRF guard on `fetch_url` (`TUIAI_FETCH_ALLOW_PRIVATE` opts into private hosts),
+  interactive confirmation for write tools, MCP write tools gated by
+  `TUIAI_MCP_BUILD=1`.
+- **Sessions:** SQLite history with FTS search, workspace scoping, rename/delete,
+  export, and `VACUUM INTO` backups (`tuiai backup`).
+- **Skills:** bundled set seeded into the config dir, `tuiai skills
+  list|seed|show`, and a `/skills` TUI browser/toggler.
+- **Ollama UX:** `/model` manager (start/stop/status/pull/list/delete), browsable
+  catalog and variant picker with sizes, targeting the active backend's base URL.
+- **Delivery:** release profile has `lto`, `opt-level = "s"`, `strip = true`;
+  `release.yml` cross-compiles five targets (linux musl x86_64/aarch64, android
+  aarch64, darwin x86_64/aarch64) and publishes `sha256sums.txt`; `install.sh`
+  verifies checksums; `tuiai update` swaps atomically with `.bak` rollback.
+- **Verification:** `cargo fmt`, clippy `-D warnings`, and 114 tests run in CI.
 
-Currently, TuiAi is an impressive technical demo and a powerful tool for individual power users. However, for company-wide adoption, several gaps must be addressed:
+## 2. Readiness gaps
 
-*   **Trust & Compliance:** Enterprises require audit trails, data privacy guarantees, and compliance with internal policies. The current sandbox is strong but not formally documented or auditable.
-*   **Supportability:** Teams need clear upgrade paths, configuration management, and onboarding documentation. Without these, the "zero runtime dependencies" advantage becomes a deployment burden.
-*   **Scalability:** The current design is single-user, workspace-scoped. Teams need multi-user support, shared skill libraries, and centralized backend management.
-*   **Reliability:** A production tool must have predictable behavior, clear error handling, and resilience against network glitches or malformed LLM responses.
-
-**Standing Out vs. Competitors:**
-| Competitor | TuiAi Current | TuiAi Target (This Plan) |
+| Area | Current state | Phase |
 | :--- | :--- | :--- |
-| **aichat** | CLI only, ephemeral | TUI + Persistent Sessions + Skills |
-| **mods (Charm)** | Pipeline automation | AI Terminal OS with UI & State |
-| **Open WebUI** | Web browser based | Terminal-native, private, offline-first |
-| **Generic CLI wrappers** | Basic chat + tool use | Full agentic loop, confirmation gating, marketplace |
+| License file | Missing while `Cargo.toml` declares MIT | 1 |
+| Dependency audit | No `cargo audit` in CI | 1 |
+| Documentation drift | Stale claims, wrong paths, unversioned plan | 1 |
+| DB schema evolution | `CREATE TABLE IF NOT EXISTS` only; no migrations | 2 |
+| MCP audit trail | Interactive approval only; nothing persisted | 2 |
+| Crash diagnostics | No panic hook / crash log | 2 |
+| Backup retention | Manual, unbounded | 2 |
+| Secret storage | Plaintext keys in `config.json` (mode 0600) | 2 |
+| Project config | User-global config only | 3 |
+| Threat model | Not written down | 3 |
+| Deployment guide | README-only, no ops runbook | 3 |
 
-TuiAi's unique combination of **Rust performance**, **TUI elegance**, **backend agnosticism**, and **sandboxed agentic tools** is largely unmatched. This plan formalizes the features needed to make that advantage undeniable in a business context.
+## 3. Phase 1 — Release hygiene & trust
 
-## 3. Detailed Implementation Plan
+Goal: a released artifact has a license, dependency risk is monitored, and the
+documentation matches reality. No runtime behavior changes.
 
-### Item 1: Skill Marketplace Framework
-**Why Important:** Skills are the primary mechanism for reusable automations. A marketplace lowers the barrier to entry for teams to share internal automations and for the community to contribute.
-**Technical Implementation:**
-*   **Skill Format:** Refine the markdown skill format (BRD, PRD, SAD, TSD, EPICS, MANUAL) to include a YAML front-matter header for metadata (name, description, tags, estimated runtime).
-*   **Registry:** Implement a local skills registry (`~/.config/tuaiaskills/` or a project-relative `skills/` directory).
-*   **Import/Export:** Add CLI commands `tuiai skills install <name|url>`, `tuiai skills uninstall <name>`, `tuiai skills search <query>`.
-*   **Discovery:** Add a TUI sidebar panel or slash command `/skills` to browse available skills.
-**Standout Factor:** Most AI CLIs have no concept of reusable, versioned automations. TuiAi's skill system, combined with a marketplace, becomes a "Homebrew" or "npm" for terminal AI automations.
+### 1.1 License file
+- **Status:** done in this phase.
+- **Priority:** P0 · **Effort:** S
+- **Acceptance:** `LICENSE` exists with MIT text and `Copyright (c) 2026 masardon`;
+  README links to it; `Cargo.toml` `license = "MIT"` stays consistent.
 
-### Item 2: MCP Write-Tool Safety & Auditing
-**Why Important:** The `TUIAI_MCP_BUILD=1` flag exposes powerful write tools. Without auditing, this is a liability for businesses. Companies need to know *what* was approved and *when*.
-**Technical Implementation:**
-*   **Audit Log:** Introduce a persistent audit log (SQLite table `mcp_approvals`: `id`, `session_id`, `tool_name`, `arguments`, `approved_by`, `timestamp`, `status`).
-*   **Dry-Run Mode:** Add a config flag or env var `TUIAI_MCP_DRY_RUN=1` that logs what *would* happen without executing tool writes.
-*   **Approval History UI:** Modify the TUI sidebar (`F2`) or a new `/mcp-logs` command to display recent approvals.
-*   **HTTP API Endpoint:** Extend the server (`tuiai serve`) to expose `GET /mcp/approvals` returning JSON of the audit log.
-**Standout Factor:** Most CLIs either don't have an MCP server or have it as an afterthought. TuiAi's explicit, auditable approval flow sets a new standard for safe autonomous agent deployment.
+### 1.2 Release artifact hygiene
+- **Status:** already shipped (verify, do not re-implement).
+- **Priority:** P0 · **Effort:** S
+- **Acceptance:** `[profile.release] strip = true`; `release.yml` builds all five
+  targets and publishes `sha256sums.txt`; `install.sh` verifies the checksum;
+  `tuiai update` verifies against the same sums before swapping.
 
-### Item 3: TUI Theme & Layout Customization
-**Why Important:** Companies have branding guidelines. Forcing the TuiAi colors/style is a friction point for UI-conscious teams.
-**Technical Implementation:**
-*   **Theme Config:** Create a `themes/` directory in the config. Define themes as simple JSON or TOML files (e.g., `theme_dark.json`, `theme_company.json`).
-*   **Theme Keys:** Map TUI elements to theme keys: `sidebar_bg`, `token_bar_color`, `accent_key`, `mode_build_fg`, `mode_plan_fg`.
-*   **Loading Mechanism:** Modify the TUI startup to read `TUIAI_THEME` env var or `config.json` `theme` field.
-*   **Dynamic Switching:** Allow runtime theme switching via a slash command `/theme <name>`.
-**Standout Factor:** Most terminal tools are stuck in a "dark blue on black" aesthetic. TuiAi's ratatui foundation already supports 24-bit color and complex layouts; making this skinnable makes it enterprise-viable.
+### 1.3 Dependency audit in CI
+- **Status:** done in this phase.
+- **Priority:** P1 · **Effort:** S
+- **Acceptance:** an `audit` job runs `cargo audit` on push, PR, and a weekly
+  schedule; a vulnerable advisory fails the workflow.
 
-### Item 4: Binary Profiling & Release Optimization
-**Why Important:** The current `cargo install` flow is great for developers, but companies prefer static binaries or packaged installers. Startup time and binary size matter for CI/CD and Termux users with limited storage.
-**Technical Implementation:**
-*   **Profiling:** Run `cargo build --release` and measure size (`ls -lh target/release/tuiai`) and startup time (`time tuiai --version`).
-*   **Stripping:** Ensure the build CI automatically strips debug symbols (`--release --strip`).
-*   **Cross-Compilation:** Add GitHub Actions to build for `musl` (static Linux), `aarch64` (Termux/Android), and `apple-darwin`.
-*   **Lazy Loading:** Investigate if skills can be loaded on-demand rather than at startup to reduce the initial memory footprint.
-*   **Package Scripts:** Refine `install.sh` and `uninstall.sh` to be more robust (better checksum verification, PATH handling).
-**Standout Factor:** While `aichat` and `mods` are also Rust binaries, TuiAi's comprehensive self-update (`tuiai update`) and atomic swap mechanism (`.bak` rollback) is more polished than the typical `cargo install` or `brew` experience.
+### 1.4 Documentation accuracy
+- **Status:** done in this phase.
+- **Priority:** P1 · **Effort:** S
+- **Acceptance:** README test count equals `cargo test --workspace`; `/model`
+  behavior, Ollama manager, catalog picker, and skills docs match the code;
+  `docs/PARITY.md` uses real paths/feature names; this document is versioned and
+  free of `$(date …)` placeholders.
 
-### Item 5: Enterprise Backend Management
-**Why Important:** Businesses have complex LLM routing needs: local privacy for code, cost-optimized models for drafting, and specific proprietary models for compliance. Managing 15+ presets per user is chaotic.
-**Technical Implementation:**
-*   **Preset Validation:** Enhance `tuiai backend test` to not just list models, but verify specific capabilities (function calling, tool use, context window).
-*   **Per-Session Override:** Allow `tuiai run -b <backend_name>` or config per session to override the default backend without touching global config.
-*   **Backend Groups:** Introduce "groups" in config (e.g., `group: privacy` -> Ollama, `group: cost` -> Groq). The `/backend` TUI command filters by group.
-*   **API Key Rotation:** Add warnings/expiry tracking for API keys stored in `config.json`.
-**Standout Factor:** The current preset system is already best-in-class for free-tier access. Making it group-aware and per-session controllable elevates it from "hobbyist config" to "enterior LLM ops."
+## 4. Phase 2 — Operational safety
 
-### Item 6: Session & History Backup Automation
-**Why Important:** Data loss is the #1 reason teams reject new tools. Automatic backups and easy restore are non-negotiable for production use.
-**Technical Implementation:**
-*   **Incremental Backups:** Modify `tuiai backup` to use SQLite's `VACUUM INTO` with a timestamp, but only create a new backup if the session has changed significantly (e.g., new messages since last backup).
-*   **Retention Policy:** Add config `backup_retention_count` (default 10). Older backups are automatically pruned.
-*   **TUI Restore Workflow:** Add a `/sessions backup/restore` interactive flow in the `/sessions` menu.
-*   **Export Import:** Ensure `/export [file]` produces a valid Markdown/JSON that can be re-imported (`tuiai import --from <file>`).
-**Standout Factor:** Many tools offer manual export. TuiAi's SQLite-centric approach + automated VACUUM INTO backups + TUI integration makes the "safety net" invisible until needed, which is the hallmark of good UX.
+Goal: survive a long-lived install — schema upgrades, auditability, and failure
+diagnosis.
 
-### Item 7: Productivity UX Enhancements
-**Why Important:** "Power user" features like saved prompts and macro support dramatically reduce the repetitive friction of daily AI interaction.
-**Technical Implementation:**
-*   **Quick-Prompt Presets:** Allow saving prompt snippets in config: `quick_prompts: { "code_review": "Review the last commit and suggest fixes", "doc_summary": "Summarize the architecture of this project" }`. Accessible via `/prompt code_review`.
-*   **Keyboard Macros (Stretch):** Record a sequence of TUI actions (prompt + tool uses) and replay them. (Note: This may be a v2 feature; start with saved prompts).
-*   **External Hook Integration:** Allow `tuiai run` to execute a user-defined script before or after the AI turn (e.g., `on_start: git status`, `on_end: notify-send "Task done"`).
-**Standout Factor:** Most CLIs are ephemeral. TuiAi's session persistence + quick-presets creates a "muscle memory" for AI interaction, turning the tool into a force multiplier for daily tasks.
+### 2.1 SQLite schema migrations
+- **Status:** missing.
+- **Priority:** P1 · **Effort:** M
+- **Plan:** adopt `PRAGMA user_version` with forward-only, transactional
+  migrations in `crates/core/src/store.rs`; run on open before the FTS rebuild.
+- **Acceptance:** opening a database created by the previous schema upgrades it
+  in place without losing conversations/messages; a test creates a v0 database,
+  opens it, and asserts rows survive plus `user_version` is current; failed
+  migrations roll back and leave the DB usable.
 
-### Item 8: Documentation & Onboarding Guides
-**Why Important:** The learning curve for a tool this deep can be steep. Clear docs reduce the "time-to-productivity."
-**Technical Implementation:**
-*   **Corporate Deployment Guide:** Write a `docs/DEPLOYMENT_GUIDE.md` covering Ollama setup on Ubuntu/CentOS/Termux, firewall rules (127.0.0.1 only), and compliance checklist.
-*   **Skill Development Tutorial:** A `docs/SKILL_DEVELOPMENT.md` showing how to write a skill from scratch, using the existing 40 as examples.
-*   **API Reference:** Expand the server route documentation. Ensure `tuiai serve` has OpenAPI/Swagger generation or at least comprehensive inline help (`tuiai serve --help`).
-*   **Video/Tutorial Scripts:** (Stretch) Outline scripts for a "TuiAi in 5 minutes" video.
-**Standout Factor:** Most CLI tools have a `README.md` and a wiki. TuiAi's "living" docs, kept in sync with the code graph and skill system, can become the definitive reference for the "AI Terminal" category.
+### 2.2 MCP approval audit trail
+- **Status:** missing.
+- **Priority:** P1 · **Effort:** M
+- **Plan:** append-only JSONL at `<config_dir>/mcp-audit.jsonl` written for every
+  write-tool decision (approve/deny), including timestamp, session id, tool name,
+  arguments digest, and Plan/Build mode. Expose read-only `GET /mcp/approvals`
+  from `tuiai serve` and a TUI view.
+- **Acceptance:** approving and denying both produce one JSON line each; the
+  endpoint returns them newest-first with a limit; no tool arguments are written
+  verbatim (digest only); malformed/missing log returns an empty list, not an
+  error.
 
-### Item 9: Multi-User / Team Mode Foundations
-**Why Important:** Moving from "my terminal" to "our team's AI OS."
-**Technical Implementation:**
-*   **Shared Skill Directories:** Allow config `shared_skills_dir: /path/to/team_skills`. The TUI and CLI check both the user dir and the shared dir for skills.
-*   **Config Inheritance:** When `cd`ing into a project with a `tuiai_config.toml` (or detecting a `.tuaiiconfig` at the repo root), the tool inherits settings (backend, model, quick_prompts) specific to that project, while falling back to user defaults.
-*   **Multi-Session UI:** Enhance the `/sessions` TUI to show sessions from multiple users/ids if the SQLite DB supports it, or simply list all project-anchored sessions.
-**Standout Factor:** Most AI tools are inherently single-user. TuiAi's workspace scoping (git root) is a start; project-relative config inheritance and shared skills directories make the leap to team collaboration natural rather than forced.
+### 2.3 Crash log
+- **Status:** missing.
+- **Priority:** P2 · **Effort:** S
+- **Plan:** install a panic hook in the CLI that appends version, timestamp, and
+  backtrace (when `RUST_BACKTRACE` is set) to `<config_dir>/crash.log`; allow an
+  override path via env.
+- **Acceptance:** a deliberate panic writes one entry and the process still exits
+  non-zero; the TUI restores the terminal before the hook runs.
 
-### Item 10: Security Hardening Review
-**Why Important:** For any tool that runs shell commands and writes files, a formal security model is required for procurement sign-off.
-**Technical Implementation:**
-*   **Threat Model Document:** Write `docs/THREAT_MODEL.md` covering:
-    *   **Sandbox Scope:** Exactly what `run_command` can and cannot do (refer to the existing `core` allowlist).
-    *   **Data Flow:** Where API keys go (config.json, never sent over network except to the LLM endpoint).
-    *   **SSRF Guard:** The exact validation logic for `fetch_url`.
-    *   **Untrusted Data:** The "framing rule" for tool prompts to prevent prompt injection.
-*   **Audit Checklist:** A markdown checklist for security reviewers.
-*   **Dependency Scan:** Ensure `cargo audit` and `cargo deny` are part of the CI pipeline and the results are published (e.g., in the GitHub Releases).
-**Standout Factor:** Most open-source AI wrappers have "trust me, it's safe" vibes. TuiAi's explicit threat model, sandbox allowlists, and dependency audit pipeline provide the **provable safety** enterprises require.
+### 2.4 Backup retention
+- **Status:** partial (`tuiai backup` + `VACUUM INTO`, manual only).
+- **Priority:** P2 · **Effort:** S
+- **Plan:** timestamped backup filenames and `backup_retention_count` (default
+  10) pruning after each successful backup.
+- **Acceptance:** creating 12 backups keeps the 10 newest and never deletes the
+  file just written; invalid/zero retention is clamped.
 
-## 4. Mermaid Diagrams
+### 2.5 Secret storage decision
+- **Status:** accepted risk, needs documentation.
+- **Priority:** P2 · **Effort:** S
+- **Decision:** keep API keys in `config.json` with mode `0600` (current
+  behavior) and document the risk plus mitigations. A keyring backend is a future
+  option, not a blocker.
+- **Acceptance:** `docs/THREAT_MODEL.md` states the storage model and residual
+  risk; every CLI/TUI path that prints config masks key material (verify
+  `tuiai config get`, `tuiai backend show`, and `/backend`).
 
-### 4.1 Skill Marketplace Flow
-```mermaid
-flowchart TD
-    A[User types tuiai skills install] --> B{Check local registry}
-    B -- Not found --> C[Download from URL/Registry]
-    C --> D[Extract skill markdown + YAML front-matter]
-    D --> E[Add to local skills dir ~/.config/tuaiaskills/]
-    E --> F[Update skills index]
-    F --> G[User can now: tuiai run -s <skill_name>]
-    G --> H[Skill drives graphify → read → write pipeline]
+## 5. Phase 3 — Deployment & hardening docs
+
+Goal: an operations team can deploy, review, and run TuiAi without reading the
+source.
+
+### 3.1 Project-level config overlay
+- **Status:** missing.
+- **Priority:** P2 · **Effort:** M
+- **Plan:** load `.tuiai.toml` from the git root (or cwd), overriding user
+  config; precedence: defaults < user config < project config < env. Add
+  `--no-project-config`.
+- **Acceptance:** a test repo with `.tuiai.toml` selects the project backend and
+  model; user config still applies for unset keys; the flag disables the overlay;
+  invalid project files warn and fall back instead of crashing.
+
+### 3.2 `docs/THREAT_MODEL.md`
+- **Status:** missing.
+- **Priority:** P1 · **Effort:** M
+- **Coverage:** exact Plan-mode allowlist and Build-mode write sandbox; where API
+  keys live and where they are sent; SSRF guard behavior (including
+  `TUIAI_FETCH_ALLOW_PRIVATE`); prompt-injection framing rule for untrusted tool
+  output; MCP write approval and audit trail; update integrity (sha256 + `.bak`);
+  a reviewer checklist.
+
+### 3.3 `docs/DEPLOYMENT_GUIDE.md`
+- **Status:** missing.
+- **Priority:** P1 · **Effort:** S
+- **Coverage:** Ollama setup on Linux/WSL/Termux (including the common
+  model-directory permission failure), binding services to `127.0.0.1`, the
+  `tuiai serve` token, config/history/skills paths, offline usage, upgrade and
+  rollback, and a short compliance checklist.
+
+### 3.4 Nice-to-have docs (deferred)
+`docs/SKILL_DEVELOPMENT.md` and OpenAPI generation for `tuiai serve`. Neither
+blocks production use; schedule after Phases 1–3.
+
+## 6. Deliberately deferred (product scope, not readiness)
+
+The previous draft of this plan mixed product ideas into a readiness document.
+These are explicitly **not** planned here unless a product decision is made:
+
+- Remote skill marketplace, registry, and `skills install|uninstall|search`.
+- Multi-user/team mode, shared skill directories, cross-user sessions.
+- Theming (`/theme`, theme files).
+- Backend groups, API-key expiry/rotation, capability probing in `backend test`.
+- Per-session `-b/--backend` override.
+- Quick-prompt presets, keyboard macros, pre/post-turn hooks.
+- Further binary trimming/lazy-loading beyond the current release profile.
+
+Rationale: each adds product surface and support burden without changing whether
+a single user can safely run TuiAi in production. Revisit after Phase 3.
+
+## 7. Verification
+
+Run before closing any phase:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo audit
+cargo build --release --workspace
+file target/release/tuiai && ls -lh target/release/tuiai   # stripped, expected size
 ```
 
-### 4.2 Enterprise Backend Management Architecture
-```mermaid
-graph TD
-    A[User/Team] -->|Config File| B[Global Backend Presets (15+ free tiers)]
-    A -->|Per-Session Override| C[Session-Backed Backend Config]
-    A -->|Project Root| D[Project-Relative Config (git root)]
-    B -->|Fallback| C
-    C -->|Fallback| D
-    style A fill:#f9f,stroke:#333,stroke-width:2px
-    style B fill:#bbf,stroke:#333,stroke-width:2px
-    style C fill:#cfc,stroke:#333,stroke-width:2px
-    style D fill:#ffc,stroke:#333,stroke-width:2px
-```
-
-### 4.3 Security & Sandflow Model
-```mermaid
-flowchart LR
-    subgraph User_Land
-        U[User Prompt] -->|TUI/CLI| TuiAi[ tuiai Binary ]
-    end
-    subgraph Sandbox
-        TuiAi -->|run_command| Allowlist[PATH-Resolved Allowlist]
-        TuiAi -->|write_file| CwdSandbox[CWD Sandbox + Symlink Protection]
-        TuiAi -->|fetch_url| SSRF_Guard[SSRF Guard (Every Hop)]
-    end
-    Allowlist -->|Bare commands only| Shell[OS Shell]
-    CwdSandbox -->|Inside cwd| FS[File System]
-    SSRF_Guard -->|Validate Hostname| Network[Outbound Network]
-    style Allowlist fill:#ffcccc,stroke:#333,stroke-width:2px
-    style CwdSandbox fill:#ffcccc,stroke:#333,stroke-width:2px
-    style SSRF_Guard fill:#ffcccc,stroke:#333,stroke-width:2px
-```
-
-## 5. Conclusion
-
-This plan outlines the evolution of TuiAi from a powerful individual tool to a production-ready platform capable of boosting productivity and supporting business expansion. By addressing the ten key areas — from Skill Marketplaces and MCP auditing to security hardening and team-mode foundations — TuiAi will solidify its position as the premier "AI Terminal OS."
-
-The unique strengths of TuiAi — **Rust performance**, **TUI elegance**, **backend agnosticism**, and **sandboxed agentic tools** — are not just technical trivia; they are the features that, when properly polished and documented, create a moat around competitors who offer only chat interfaces or basic CLI wrappers.
-
-**Next Steps:**
-1.  Prioritize Items 1 (Skill Marketplace) and 10 (Security Review) for immediate work.
-2.  Use this document as the specification for the development sprint.
-3.  Update the `SOAK.md` long-run checklist with items from this plan.
-4.  Draft the corporate deployment guide and threat model in parallel with code changes.
-
----
-*This document is a living artifact. As TuiAi evolves, this plan will be updated to reflect new capabilities and shifting priorities.*
+Phase sign-off also requires the matching acceptance criteria above and a docs
+update in the same commit series.

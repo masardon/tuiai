@@ -428,4 +428,6 @@ Crates: `tuiai-core` (protocol · backends · tools/sandbox · agent · store ·
 
 Long-running checks live in [`docs/SOAK.md`](docs/SOAK.md).
 
-MIT.
+## License
+
+[MIT](LICENSE) © 2026 masardon.
