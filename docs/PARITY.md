@@ -23,6 +23,7 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 - [x] edit_file (exact-once / replace_all)
 - [x] list_files, search_files (regex + glob + context)
 - [x] run_command — Plan: no-shell allowlist executor (bare PATH-resolved names, canonicalized short flags incl. `--flag=value` forms, global output-flag deny, exec-flag deny on readers (`rg --pre`, `fd --exec`), git read-only subcommands with fsmonitor disabled, subcommand-gated toolchain metadata (`cargo tree --offline`, `npm ls/why`, `pip list/show`, `go version`), version-only interpreters, sensitive paths blocked for readers) — locked by tests
+- [x] Parallel safe tool calls (`parallel_tools`, order-preserving JoinSet) and `spawn_agent` subagents (plan-only children, depth + concurrency guards, shared cancel, `subagent-*` tagged sessions) — locked by tests
 - [x] fetch_url — SSRF guard validating EVERY redirect hop, private/CGNAT/IPv4-in-IPv6/6to4/NAT64 ranges, github token only on api.github.com, ~500KB cap
 - [x] web_search (DDG HTML + Wikipedia API fallback)
 - [x] git tool (read actions any mode; stage/commit Build+confirm)

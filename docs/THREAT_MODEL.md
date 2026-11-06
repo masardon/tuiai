@@ -143,6 +143,19 @@ auto-approve on untrusted repositories.
   or a TLS-terminating reverse proxy with its own auth if remote access is
   required.
 
+### 3.7b Subagents (`spawn_agent`)
+
+- `spawn_agent` is classified safe and runs inside the parallel batch executor.
+- Children are **plan-mode only**: `build_mode = false`, so writes and build-mode
+  shell commands are auto-declined (children have no confirmation UI).
+- No nesting: children reject `spawn_agent` (depth guard).
+- Concurrency cap: at most 4 concurrent children per agent; the parent's stop
+  flag is shared, so Ctrl+C cancels the whole tree.
+- Child sessions are tagged `subagent-<call-id>` and visible in `/sessions`
+  for audit; their internal events are drained (quiet), only the final report
+  returns as the tool result.
+- MCP stdio does not expose `spawn_agent` (agent-loop only; use `/chat`).
+
 ### 3.8 Update channel
 
 `tuiai update` downloads from GitHub Releases over HTTPS, verifies the asset

@@ -34,6 +34,8 @@ Register in any MCP host:
 Tools in **plan mode (default, read-only)**: `read_file`, `list_files`,
 `search_files`, `run_command` (allowlisted, no shell), `fetch_url`,
 `web_search`, `graphify`, `project_info`, `git` (read-only), `todo_write`.
+`spawn_agent` is agent-loop only (TUI and `POST /chat`); it is filtered out
+of the MCP tool list.
 
 Write tools (`write_file`, `edit_file`, `clone_repo`, real shell commands)
 require build mode:

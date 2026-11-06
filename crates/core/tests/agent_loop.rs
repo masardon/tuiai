@@ -409,3 +409,191 @@ async fn parallel_tool_batch_preserves_order() {
     assert!(results[2].1.contains("CCC"));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+fn mock_cfg(base: String) -> tuiai_core::config::Config {
+    let mut cfg = tuiai_core::config::Config::default();
+    cfg.backend = "mock".into();
+    cfg.backends.insert(
+        "mock".into(),
+        tuiai_core::config::BackendProfile {
+            base_url: base,
+            model: "test-model".into(),
+            api_key: "sk-x".into(),
+            kind: Some("openai".into()),
+            reasoning_effort: None,
+            max_tokens: None,
+        },
+    );
+    cfg.retries = 1;
+    cfg.tools_enabled = true;
+    cfg
+}
+
+#[tokio::test]
+#[allow(clippy::field_reassign_with_default, clippy::await_holding_lock)]
+async fn spawn_agent_returns_child_reply_and_tags_session() {
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("tuiai-agent6-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+    let spawn_args = serde_json::json!({"prompt": "just say pong"}).to_string();
+    let round1 = sse(&[
+        tool_call_delta(0, "call_1", "spawn_agent", &spawn_args),
+        finish("tool_calls"),
+        "data: [DONE]".to_string(),
+    ]);
+    let child_round = sse(&[delta("pong"), finish("stop"), "data: [DONE]".to_string()]);
+    let round2 = sse(&[
+        delta("subagent said pong"),
+        finish("stop"),
+        "data: [DONE]".to_string(),
+    ]);
+    let base = mock_server(vec![round1, child_round, round2]).await;
+
+    let mut agent = Agent::new(mock_cfg(base));
+    agent.workspace = None;
+    std::env::set_current_dir(&dir).unwrap();
+
+    let (ev_tx, mut ev_rx) = mpsc::channel(128);
+    let (_confirm_tx, confirm_rx) = mpsc::channel(4);
+    tokio::spawn(async move { agent.run_turn("delegate", ev_tx, Some(confirm_rx)).await });
+
+    let mut results = vec![];
+    while let Some(ev) = ev_rx.recv().await {
+        if let AgentEvent::ToolResult { ok, result, .. } = ev {
+            results.push((ok, result));
+        }
+    }
+    assert_eq!(results.len(), 1);
+    assert!(results[0].0, "spawn_agent is safe and should succeed");
+    assert!(results[0].1.contains("pong"), "got: {}", results[0].1);
+
+    let store = tuiai_core::store::Store::open();
+    let sub = store
+        .conv_by_tag("subagent-call_1", "")
+        .expect("subagent session tagged and persisted");
+    assert!(sub.title.contains("just say pong"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+#[allow(clippy::field_reassign_with_default, clippy::await_holding_lock)]
+async fn subagents_cannot_spawn_subagents() {
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("tuiai-agent7-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+    let spawn_args = serde_json::json!({"prompt": "try nesting"}).to_string();
+    let round1 = sse(&[
+        tool_call_delta(0, "call_1", "spawn_agent", &spawn_args),
+        finish("tool_calls"),
+        "data: [DONE]".to_string(),
+    ]);
+    let child_tool = sse(&[
+        tool_call_delta(0, "call_1", "spawn_agent", &spawn_args),
+        finish("tool_calls"),
+        "data: [DONE]".to_string(),
+    ]);
+    let child_final = sse(&[
+        delta("nested spawn blocked"),
+        finish("stop"),
+        "data: [DONE]".to_string(),
+    ]);
+    let round2 = sse(&[delta("done"), finish("stop"), "data: [DONE]".to_string()]);
+    let base = mock_server(vec![round1, child_tool, child_final, round2]).await;
+
+    let mut agent = Agent::new(mock_cfg(base));
+    agent.workspace = None;
+    std::env::set_current_dir(&dir).unwrap();
+
+    let (ev_tx, mut ev_rx) = mpsc::channel(128);
+    let (_confirm_tx, confirm_rx) = mpsc::channel(4);
+    tokio::spawn(async move { agent.run_turn("delegate", ev_tx, Some(confirm_rx)).await });
+
+    let mut results = vec![];
+    let mut turn_ok = false;
+    while let Some(ev) = ev_rx.recv().await {
+        match ev {
+            AgentEvent::ToolResult { ok, result, .. } => results.push((ok, result)),
+            AgentEvent::TurnEnd { ok, .. } => turn_ok = ok,
+            _ => {}
+        }
+    }
+    assert_eq!(results.len(), 1);
+    assert!(results[0].0);
+    assert!(results[0].1.contains("blocked"), "got: {}", results[0].1);
+    assert!(turn_ok);
+
+    let store = tuiai_core::store::Store::open();
+    assert!(store.conv_by_tag("subagent-call_1", "").is_some());
+    assert!(
+        store.conv_by_tag("subagent-call_1-call_1", "").is_none(),
+        "grandchild must never be created"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+#[allow(clippy::field_reassign_with_default, clippy::await_holding_lock)]
+async fn subagent_concurrency_cap_enforced() {
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("tuiai-agent8-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+    let mut round1_lines = vec![];
+    for i in 0..5u64 {
+        let args = serde_json::json!({"prompt": format!("task {i}")}).to_string();
+        round1_lines.push(tool_call_delta(
+            i,
+            &format!("call_{}", i + 1),
+            "spawn_agent",
+            &args,
+        ));
+    }
+    round1_lines.push(finish("tool_calls"));
+    round1_lines.push("data: [DONE]".to_string());
+    let round1 = sse(&round1_lines);
+    let mut responses = vec![round1];
+    for i in 0..4 {
+        responses.push(sse(&[
+            delta(&format!("report {i}")),
+            finish("stop"),
+            "data: [DONE]".to_string(),
+        ]));
+    }
+    responses.push(sse(&[
+        delta("collected"),
+        finish("stop"),
+        "data: [DONE]".to_string(),
+    ]));
+    let base = mock_server(responses).await;
+
+    let mut agent = Agent::new(mock_cfg(base));
+    agent.workspace = None;
+    std::env::set_current_dir(&dir).unwrap();
+
+    let (ev_tx, mut ev_rx) = mpsc::channel(256);
+    let (_confirm_tx, confirm_rx) = mpsc::channel(4);
+    tokio::spawn(async move { agent.run_turn("fan out", ev_tx, Some(confirm_rx)).await });
+
+    let mut ok_count = 0;
+    let mut capped = 0;
+    while let Some(ev) = ev_rx.recv().await {
+        if let AgentEvent::ToolResult { ok, result, .. } = ev {
+            if result.contains("too many concurrent subagents") {
+                capped += 1;
+            } else if ok {
+                ok_count += 1;
+            }
+        }
+    }
+    assert_eq!(ok_count, 4, "four children should complete");
+    assert_eq!(capped, 1, "the fifth spawn should be capped, got {capped}");
+    std::fs::remove_dir_all(&dir).ok();
+}

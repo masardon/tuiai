@@ -41,6 +41,7 @@ pub async fn run_stdio() -> i32 {
                 let defs = tools::schemas(build);
                 let list: Vec<Value> = defs
                     .iter()
+                    .filter(|d| d.name != "spawn_agent")
                     .map(|d| {
                         json!({
                             "name": d.name,
@@ -85,6 +86,12 @@ async fn call_tool(name: &str, args: &Value, build: bool) -> Result<Value, Strin
     if name == "chat" {
         return Err(
             "the 'chat' tool requires a model round-trip — use the HTTP daemon (/chat) instead"
+                .into(),
+        );
+    }
+    if name == "spawn_agent" {
+        return Err(
+            "spawn_agent runs a full nested agent loop — use the HTTP daemon (/chat) instead"
                 .into(),
         );
     }

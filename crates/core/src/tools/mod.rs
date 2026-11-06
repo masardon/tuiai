@@ -84,6 +84,7 @@ pub const SAFE_TOOLS: &[&str] = &[
     "graphify",
     "project_info",
     "todo_write",
+    "spawn_agent",
 ];
 
 pub const GIT_READ_ACTIONS: &[&str] = &["status", "diff", "log", "show"];
@@ -172,6 +173,11 @@ pub fn schemas(build_mode: bool) -> Vec<crate::backend::ToolDef> {
         description: "Maintain the session checklist for any multi-step task (3+ steps). Sends the FULL list each call — it replaces the previous one. statuses: pending | in_progress | completed. Write the plan first, keep exactly one item in_progress while working, mark items completed as you finish them.".into(),
         parameters: json!({"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed"]}},"required":["content","status"]}}},"required":["todos"]}),
     };
+    let spawn_agent = crate::backend::ToolDef {
+        name: "spawn_agent".into(),
+        description: "Spawn a read-only subagent that runs its own agent loop on a prompt and returns its final report as the tool result. Children cannot write files, run shell commands in build mode, or spawn further subagents; they share your cancel flag. For independent subtasks, emit several spawn_agent calls in ONE batch — they run in parallel.".into(),
+        parameters: json!({"type":"object","properties":{"prompt":{"type":"string","description":"the task for the subagent"},"model":{"type":"string","description":"optional model override"},"max_iterations":{"type":"integer","description":"optional tool-round cap (1-50)"}},"required":["prompt"]}),
+    };
     let mut all = vec![
         read_file,
         list_files,
@@ -183,6 +189,7 @@ pub fn schemas(build_mode: bool) -> Vec<crate::backend::ToolDef> {
         project_info,
         git,
         todo_write,
+        spawn_agent,
     ];
     if build_mode {
         all.push(crate::backend::ToolDef {

@@ -30,7 +30,11 @@ pub struct Agent {
     pub last_round_failed: bool,
     pub totals: (u64, u64),
     pub todos: Arc<std::sync::Mutex<Vec<crate::protocol::TodoItem>>>,
+    pub depth: u8,
+    pub active_subagents: Arc<std::sync::atomic::AtomicUsize>,
 }
+
+const MAX_SUBAGENTS: usize = 4;
 
 struct AccCall {
     index: usize,
@@ -65,6 +69,8 @@ impl Agent {
             last_round_failed: false,
             totals: (0, 0),
             todos: Arc::new(std::sync::Mutex::new(vec![])),
+            depth: 0,
+            active_subagents: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 
@@ -525,6 +531,10 @@ impl Agent {
             }
         }
         let par = self.cfg.parallel_tools.max(1);
+        let sub_cfg = self.cfg.clone();
+        let sub_stop = self.stop.clone();
+        let sub_depth = self.depth;
+        let sub_active = self.active_subagents.clone();
         for (ci, chunk) in safe_calls.chunks(par).enumerate() {
             if self.stop.load(Ordering::Relaxed) {
                 for c in &safe_calls[ci * par..] {
@@ -541,7 +551,13 @@ impl Agent {
             for c in chunk {
                 let ctx = (**ctx).clone();
                 let c = c.clone();
+                let cfg = sub_cfg.clone();
+                let stop = sub_stop.clone();
+                let active = sub_active.clone();
                 set.spawn(async move {
+                    if c.name == "spawn_agent" {
+                        return Agent::run_subagent_boxed(c, cfg, stop, sub_depth, active).await;
+                    }
                     let args = serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
                     let res = tools::dispatch(&ctx, &c.name, &args).await;
                     match res {
@@ -685,6 +701,93 @@ impl Agent {
             return BatchOutcome::Declined;
         }
         BatchOutcome::Executed { changed }
+    }
+
+    fn run_subagent_boxed(
+        c: ToolCallReq,
+        cfg: Config,
+        stop: Arc<AtomicBool>,
+        depth: u8,
+        active: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = (ToolCallReq, bool, String, Option<String>)> + Send>,
+    > {
+        Box::pin(Agent::run_subagent(c, cfg, stop, depth, active))
+    }
+
+    async fn run_subagent(
+        c: ToolCallReq,
+        cfg: Config,
+        stop: Arc<AtomicBool>,
+        depth: u8,
+        active: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> (ToolCallReq, bool, String, Option<String>) {
+        if depth >= 1 {
+            return (c, false, "subagents cannot spawn subagents".into(), None);
+        }
+        let args: Value = serde_json::from_str(&c.arguments).unwrap_or(json!({}));
+        let Some(prompt) = args
+            .get("prompt")
+            .and_then(|p| p.as_str())
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+        else {
+            return (
+                c,
+                false,
+                "spawn_agent requires a non-empty 'prompt' argument".into(),
+                None,
+            );
+        };
+        if active.fetch_add(1, Ordering::SeqCst) >= MAX_SUBAGENTS {
+            active.fetch_sub(1, Ordering::SeqCst);
+            return (
+                c,
+                false,
+                format!("too many concurrent subagents (max {MAX_SUBAGENTS})"),
+                None,
+            );
+        }
+        let mut child = Agent::new(cfg);
+        child.depth = depth + 1;
+        child.stop = stop;
+        child.build_mode = false;
+        if let Some(m) = args.get("model").and_then(|m| m.as_str()) {
+            let _ = child.set_model(m);
+        }
+        if let Some(mi) = args.get("max_iterations").and_then(|m| m.as_u64()) {
+            child.cfg.max_iterations = mi.clamp(1, 50) as u32;
+        }
+        let title: String = prompt.chars().take(60).collect();
+        child.new_session(Some(&format!("subagent-{}", c.id)), &title);
+        let (tx, mut rx) = mpsc::channel(64);
+        let out = Arc::new(std::sync::Mutex::new((false, String::new())));
+        let sink = out.clone();
+        let drain = tokio::spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                match ev {
+                    AgentEvent::TurnEnd { ok, reply } => *sink.lock().unwrap() = (ok, reply),
+                    AgentEvent::Fatal { message } => {
+                        let mut g = sink.lock().unwrap();
+                        g.0 = false;
+                        if g.1.is_empty() {
+                            g.1 = message;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+        let _ = child.run_turn(&prompt, tx, None).await;
+        let _ = drain.await;
+        active.fetch_sub(1, Ordering::SeqCst);
+        let (ok, mut reply) = out.lock().unwrap().clone();
+        if reply.trim().is_empty() {
+            reply = format!("[subagent ended without a reply (ok={ok})]");
+        } else if !ok {
+            reply = format!("[subagent finished with errors] {reply}");
+        }
+        (c, true, reply, None)
     }
 
     async fn compact_history(&mut self, ev: &mpsc::Sender<AgentEvent>) {
