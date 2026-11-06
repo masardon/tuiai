@@ -74,6 +74,14 @@ async fn event_loop(
             app.push_system(&note);
         }
     }
+    let (notify_tx, mut notify_rx) = tokio::sync::mpsc::channel::<String>(1);
+    tokio::spawn(async move {
+        if let Some(v) = tuiai_core::update::startup_check().await {
+            let _ = notify_tx
+                .send(format!("v{v} available — run 'tuiai update'"))
+                .await;
+        }
+    });
     let mut events = crossterm::event::EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(120));
     loop {
@@ -115,6 +123,9 @@ async fn event_loop(
                 }
             } => {
                 handle_agent_event(&mut app, event).await;
+            }
+            Some(msg) = notify_rx.recv() => {
+                app.push_notice(Level::Info, &msg);
             }
         }
         if app.should_quit {

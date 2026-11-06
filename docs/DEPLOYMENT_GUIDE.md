@@ -235,8 +235,10 @@ Schema upgrades run automatically on open (`PRAGMA user_version`), forward-only.
 tuiai update
 ```
 
-Downloads the latest release, verifies SHA-256 against `sha256sums.txt`, and
-swaps the binary atomically. The previous binary is kept next to it as
+The TUI notifies at startup when a newer release exists (checked once per 24h;
+disable with `TUIAI_NO_UPDATE_CHECK=1`); `tuiai update` performs the actual
+upgrade: it downloads the latest release, verifies SHA-256 against
+`sha256sums.txt`, and swaps the binary atomically. The previous binary is kept next to it as
 `tuiai.bak` (`./manage.sh update` wraps the same updater).
 
 Maintainers cut releases with `./manage.sh release` (clean → bump → fmt/clippy/

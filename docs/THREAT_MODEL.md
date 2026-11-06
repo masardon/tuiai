@@ -146,6 +146,11 @@ auto-approve on untrusted repositories.
 against `sha256sums.txt`, and swaps atomically with a `.bak` rollback. A
 compromised release (valid sums) is outside the model.
 
+The TUI also performs a non-blocking update check at startup: one HTTPS GET to
+`api.github.com` at most once per 24h (cached in `update-check`;
+`TUIAI_NO_UPDATE_CHECK=1` disables it). It only compares version numbers —
+nothing is downloaded or executed automatically.
+
 ### 3.9 Terminal safety
 
 Fetched/model text is rendered as terminal cells; ANSI/OSC sequences from

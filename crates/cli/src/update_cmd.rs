@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use tuiai_core::mermaid::sha256_hex;
+use tuiai_core::update::{is_newer, latest_release, REPO};
 
-const REPO: &str = "masardon/tuiai";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn platform_asset() -> &'static str {
@@ -19,81 +19,20 @@ fn platform_asset() -> &'static str {
     }
 }
 
-struct Release {
-    tag: String,
-    assets: Vec<(String, String)>,
-}
-
-async fn fetch_release() -> Result<Release, String> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let mut rb = reqwest::Client::new()
-        .get(&url)
-        .timeout(std::time::Duration::from_secs(15));
-    if let Ok(tok) = std::env::var("GITHUB_TOKEN").or_else(|_| std::env::var("GH_TOKEN")) {
-        rb = rb.header("Authorization", format!("token {tok}"));
-    }
-    let resp = rb
-        .header("User-Agent", "TuiAi-updater")
-        .send()
-        .await
-        .map_err(|e| format!("cannot reach github: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("github returned {}", resp.status()));
-    }
-    let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    let tag = v
-        .get("tag_name")
-        .and_then(|t| t.as_str())
-        .unwrap_or("")
-        .trim_start_matches('v')
-        .to_string();
-    let assets = v
-        .get("assets")
-        .and_then(|a| a.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|a| {
-                    let name = a.get("name").and_then(|n| n.as_str())?.to_string();
-                    let url = a
-                        .get("browser_download_url")
-                        .and_then(|u| u.as_str())?
-                        .to_string();
-                    Some((name, url))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok(Release { tag, assets })
-}
-
-fn version_tuple(v: &str) -> Vec<u64> {
-    v.split('.')
-        .map(|p| {
-            p.chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect::<String>()
-                .parse::<u64>()
-                .unwrap_or(0)
-        })
-        .collect()
-}
-
 pub async fn self_update() -> Result<String, String> {
-    let release = fetch_release().await?;
-    if release.tag.is_empty() {
+    let (tag, assets) = latest_release().await?;
+    if tag.is_empty() {
         return Err("release has no tag".into());
     }
-    let current = version_tuple(VERSION);
-    let latest = version_tuple(&release.tag);
-    if latest <= current {
+    if !is_newer(&tag, VERSION) {
         return Ok(format!("already up to date ({VERSION})"));
     }
     let asset_name = platform_asset();
-    let Some((_, url)) = release.assets.iter().find(|(n, _)| n == asset_name) else {
+    let Some((_, url)) = assets.iter().find(|(n, _)| n == asset_name) else {
         return Err(format!(
             "release v{} has no asset '{asset_name}' (available: {:?}) — build from source: cargo install --git https://github.com/{REPO}",
-            release.tag,
-            release.assets.iter().map(|(n, _)| n).collect::<Vec<_>>()
+            tag,
+            assets.iter().map(|(n, _)| n).collect::<Vec<_>>()
         ));
     };
     let client = reqwest::Client::new();
@@ -110,7 +49,7 @@ pub async fn self_update() -> Result<String, String> {
     if bytes.len() < 1_000_000 {
         return Err("downloaded file too small — refusing to install".into());
     }
-    if let Some((_, sum_url)) = release.assets.iter().find(|(n, _)| n == "sha256sums.txt") {
+    if let Some((_, sum_url)) = assets.iter().find(|(n, _)| n == "sha256sums.txt") {
         if let Ok(text) = client
             .get(sum_url)
             .timeout(std::time::Duration::from_secs(15))
@@ -150,8 +89,7 @@ pub async fn self_update() -> Result<String, String> {
         format!("replace failed: {e}")
     })?;
     Ok(format!(
-        "updated {VERSION} → {} (backup at {})",
-        release.tag,
+        "updated {VERSION} → {tag} (backup at {})",
         backup.display()
     ))
 }
