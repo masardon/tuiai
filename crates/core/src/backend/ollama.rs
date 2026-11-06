@@ -325,9 +325,20 @@ pub struct OllamaMgr {
 
 impl Default for OllamaMgr {
     fn default() -> Self {
-        OllamaMgr {
-            base_url: "http://localhost:11434".into(),
-        }
+        Self::new("http://localhost:11434")
+    }
+}
+
+fn response_error(status: reqwest::StatusCode, body: &str) -> String {
+    let detail = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| body.trim().chars().take(300).collect());
+    if detail.is_empty() {
+        format!("HTTP {status}")
+    } else {
+        detail
     }
 }
 
@@ -336,8 +347,23 @@ fn pid_file() -> PathBuf {
 }
 
 impl OllamaMgr {
+    pub fn new(base_url: impl Into<String>) -> Self {
+        let mut base_url = base_url.into();
+        while base_url.ends_with('/') {
+            base_url.pop();
+        }
+        if base_url.is_empty() {
+            base_url = "http://localhost:11434".into();
+        }
+        OllamaMgr { base_url }
+    }
+
+    fn endpoint(&self, path: &str) -> String {
+        format!("{}{}", self.base_url.trim_end_matches('/'), path)
+    }
+
     pub async fn status(&self) -> bool {
-        let url = format!("{}/api/tags", self.base_url.trim_end_matches('/'));
+        let url = self.endpoint("/api/version");
         matches!(
             reqwest::get(url).await.map(|r| r.status().is_success()),
             Ok(true)
@@ -369,7 +395,7 @@ impl OllamaMgr {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
         Err(
-            "started but /api/tags not reachable after 15s (check `ollama serve` in a shell)"
+            "started but /api/version not reachable after 15s (check `ollama serve` in a shell)"
                 .into(),
         )
     }
@@ -420,7 +446,7 @@ impl OllamaMgr {
     }
 
     pub async fn list(&self) -> Vec<String> {
-        let url = format!("{}/api/tags", self.base_url.trim_end_matches('/'));
+        let url = self.endpoint("/api/tags");
         let Ok(resp) = reqwest::get(url).await else {
             return vec![];
         };
@@ -431,7 +457,7 @@ impl OllamaMgr {
     }
 
     pub async fn delete(&self, model: &str) -> Result<String, String> {
-        let url = format!("{}/api/delete", self.base_url.trim_end_matches('/'));
+        let url = self.endpoint("/api/delete");
         let client = reqwest::Client::new();
         let resp = client
             .post(url)
@@ -451,18 +477,29 @@ impl OllamaMgr {
         model: &str,
         progress: F,
     ) -> Result<String, String> {
-        if !self.status().await {
-            self.start().await?;
-        }
-        let url = format!("{}/api/pull", self.base_url.trim_end_matches('/'));
+        let url = self.endpoint("/api/pull");
         let client = reqwest::Client::new();
-        let resp = client
-            .post(url)
-            .json(&json!({"name": model, "stream": true}))
-            .timeout(Duration::from_secs(3600))
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
+        let body = json!({"name": model, "stream": true});
+        let timeout = Duration::from_secs(3600);
+        let resp = match client.post(&url).json(&body).timeout(timeout).send().await {
+            Ok(resp) => resp,
+            Err(e) if e.is_connect() => {
+                self.start().await?;
+                client
+                    .post(&url)
+                    .json(&body)
+                    .timeout(timeout)
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(response_error(status, &body));
+        }
         let mut stream = resp.bytes_stream();
         let mut lb = LineBuffer::default();
         let mut last_status = String::new();
@@ -654,7 +691,9 @@ pub async fn library_catalog() -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_library, parse_library_tags, parse_tags, LibraryTag};
+    use super::{
+        parse_library, parse_library_tags, parse_tags, response_error, LibraryTag, OllamaMgr,
+    };
 
     #[test]
     fn parse_library_names_dedup_and_terminators() {
@@ -762,5 +801,31 @@ mod tests {
         assert_eq!(parse_tags(r#"{"models":[]}"#), Vec::<String>::new());
         assert_eq!(parse_tags("{}"), Vec::<String>::new());
         assert_eq!(parse_tags("not json"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn mgr_new_trims_trailing_slashes_and_defaults() {
+        let mgr = OllamaMgr::new("http://host:1234///");
+        assert_eq!(mgr.base_url, "http://host:1234");
+        assert_eq!(mgr.endpoint("/api/tags"), "http://host:1234/api/tags");
+        assert_eq!(OllamaMgr::new("").base_url, "http://localhost:11434");
+        assert_eq!(OllamaMgr::default().base_url, "http://localhost:11434");
+    }
+
+    #[test]
+    fn response_error_prefers_json_error_field() {
+        let body = r#"{"error":"mkdir /x: permission denied"}"#;
+        assert_eq!(
+            response_error(reqwest::StatusCode::INTERNAL_SERVER_ERROR, body),
+            "mkdir /x: permission denied"
+        );
+        assert_eq!(
+            response_error(reqwest::StatusCode::NOT_FOUND, "not found"),
+            "not found"
+        );
+        assert_eq!(
+            response_error(reqwest::StatusCode::BAD_GATEWAY, "  "),
+            "HTTP 502 Bad Gateway"
+        );
     }
 }

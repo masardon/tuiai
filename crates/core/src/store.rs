@@ -469,7 +469,10 @@ pub fn workspace_root(cwd: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn test_store() -> Store {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!(
             "tuiai-store-{}-{}",
             std::process::id(),

@@ -75,12 +75,35 @@ pub struct SkillRow {
     pub active: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct OllamaPanel {
+    pub base_url: String,
     pub running: Option<bool>,
     pub models: Vec<String>,
     pub pull: Option<String>,
     pub notice: Option<String>,
+}
+
+impl Default for OllamaPanel {
+    fn default() -> Self {
+        Self {
+            base_url: "http://localhost:11434".into(),
+            running: None,
+            models: Vec::new(),
+            pull: None,
+            notice: None,
+        }
+    }
+}
+
+fn ollama_mgr(
+    state: &std::sync::Arc<std::sync::Mutex<OllamaPanel>>,
+) -> tuiai_core::backend::ollama::OllamaMgr {
+    let base = {
+        let p = state.lock().unwrap_or_else(|e| e.into_inner());
+        p.base_url.clone()
+    };
+    tuiai_core::backend::ollama::OllamaMgr::new(base)
 }
 
 #[derive(Debug, Default)]
@@ -509,12 +532,19 @@ impl App {
     }
 
     pub async fn open_models(&mut self) {
-        let is_ollama = {
+        let ollama_base = {
             let g = self.agent.lock().await;
-            matches!(g.provider, tuiai_core::backend::Provider::Ollama(_))
+            match &g.provider {
+                tuiai_core::backend::Provider::Ollama(o) => Some(o.base_url.clone()),
+                _ => None,
+            }
         };
-        if is_ollama {
+        if let Some(base_url) = ollama_base {
             let state = self.ollama.clone();
+            if let Ok(mut p) = state.lock() {
+                p.base_url = base_url;
+                p.notice = None;
+            }
             Self::spawn_ollama_refresh(&state);
             self.popup = Popup::OllamaModels {
                 state,
@@ -537,7 +567,7 @@ impl App {
     pub fn spawn_ollama_refresh(state: &std::sync::Arc<std::sync::Mutex<OllamaPanel>>) {
         let state = state.clone();
         tokio::spawn(async move {
-            let mgr = tuiai_core::backend::ollama::OllamaMgr::default();
+            let mgr = ollama_mgr(&state);
             let running = mgr.status().await;
             let models = if running { mgr.list().await } else { vec![] };
             if let Ok(mut p) = state.lock() {
@@ -623,7 +653,7 @@ impl App {
     pub fn spawn_ollama_toggle(state: &std::sync::Arc<std::sync::Mutex<OllamaPanel>>, start: bool) {
         let state = state.clone();
         tokio::spawn(async move {
-            let mgr = tuiai_core::backend::ollama::OllamaMgr::default();
+            let mgr = ollama_mgr(&state);
             let res = if start {
                 mgr.start().await
             } else {
@@ -642,7 +672,7 @@ impl App {
     ) {
         let state = state.clone();
         tokio::spawn(async move {
-            let mgr = tuiai_core::backend::ollama::OllamaMgr::default();
+            let mgr = ollama_mgr(&state);
             let res = mgr.delete(&model).await;
             if let Ok(mut p) = state.lock() {
                 p.notice = Some(res.unwrap_or_else(|e| e));
@@ -657,7 +687,7 @@ impl App {
         }
         let state = state.clone();
         tokio::spawn(async move {
-            let mgr = tuiai_core::backend::ollama::OllamaMgr::default();
+            let mgr = ollama_mgr(&state);
             let label = model.clone();
             let prog_label = label.clone();
             let prog_state = state.clone();

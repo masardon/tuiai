@@ -159,7 +159,14 @@ async fn async_main(cli: Cli) {
             std::process::exit(code);
         }
         Some(Command::Ollama { cmd }) => {
-            let mgr = tuiai_core::backend::ollama::OllamaMgr::default();
+            let cfg = tuiai_core::config::Config::load();
+            let (_, prof) = cfg.active_profile();
+            let base = if prof.kind() == tuiai_core::config::ProfileKind::Ollama {
+                prof.base_url.clone()
+            } else {
+                "http://localhost:11434".to_string()
+            };
+            let mgr = tuiai_core::backend::ollama::OllamaMgr::new(base);
             match cmd {
                 OllamaCmd::Start {} => match mgr.start().await {
                     Ok(m) => println!("{m}"),
