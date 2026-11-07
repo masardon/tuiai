@@ -663,3 +663,53 @@ async fn thinking_only_reply_is_displayed() {
     );
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test]
+#[allow(clippy::field_reassign_with_default, clippy::await_holding_lock)]
+async fn stop_interrupts_silent_stream() {
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("tuiai-agent10-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 8192];
+        let _ = tokio::time::timeout(Duration::from_secs(5), sock.read(&mut buf)).await;
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        let _ = sock.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await;
+    });
+    let base = format!("http://{addr}");
+
+    let mut agent = Agent::new(mock_cfg(base));
+    agent.workspace = None;
+    std::env::set_current_dir(&dir).unwrap();
+
+    let stop = agent.stop_handle();
+    let (ev_tx, mut ev_rx) = mpsc::channel(128);
+    let (_confirm_tx, confirm_rx) = mpsc::channel(4);
+    tokio::spawn(async move { agent.run_turn("hello", ev_tx, Some(confirm_rx)).await });
+
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    let started = std::time::Instant::now();
+    let mut turn_ended = false;
+    while let Some(ev) = ev_rx.recv().await {
+        if matches!(ev, AgentEvent::TurnEnd { .. }) {
+            turn_ended = true;
+            break;
+        }
+    }
+    assert!(turn_ended, "turn should end after stop");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "stop must not wait for the 240s idle timeout, took {:?}",
+        started.elapsed()
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -84,6 +84,10 @@ Assistant replies are rendered as rich markdown: headings, lists (incl. nested/t
 
 ## Operating the TUI
 
+### Queueing
+
+Pressing **Enter** while a turn is running queues the prompt instead of rejecting it (`[queued #N — …]` in the transcript, `⧗N queued` in the status bar); queued prompts run in order as each turn ends.
+
 ### Keys
 
 | Key | Action |
@@ -100,7 +104,7 @@ Assistant replies are rendered as rich markdown: headings, lists (incl. nested/t
 | `F2` | Toggle the todo/info sidebar (80/20 split) |
 | `Ctrl+T` | Toggle **BUILD** / **PLAN** mode |
 | `Ctrl+Y` | Copy the last assistant reply to the clipboard |
-| `Ctrl+C` | Cancel the running turn; press twice (within 2 s) to quit |
+| `Ctrl+C` | Cancel the running turn (and clear queued prompts); press twice (within 2 s) to quit |
 | `Ctrl+D` | Quit |
 | `Esc` | Close a popup |
 
@@ -192,7 +196,7 @@ cat error.log | tuiai run "what caused this crash?"
 Notes:
 - When stdin is not a TTY (or `-j` is used), tool batches are auto-approved. Use `--tools false` for a read-only run.
 - Exit code is `1` if the turn fails or the process is stopped.
-- `Ctrl+C` cancels the running turn cleanly.
+- `Ctrl+C` cancels the running turn cleanly — even mid-stream or during a silent model load — and clears any queued prompts.
 
 ### 3. HTTP daemon (backend for other apps)
 
@@ -445,7 +449,7 @@ Uninstall with `./manage.sh uninstall`; add `--purge` to also delete config, his
 ## Development
 
 ```bash
-cargo test --workspace     # 159 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
+cargo test --workspace     # 161 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 

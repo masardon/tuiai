@@ -373,6 +373,7 @@ pub struct App {
     pub turn_started: Option<std::time::Instant>,
     pub skill_names: Vec<String>,
     pub hinted_skills: std::collections::HashSet<String>,
+    pub queue: Vec<String>,
     pub ollama: std::sync::Arc<std::sync::Mutex<OllamaPanel>>,
     pub catalog: std::sync::Arc<std::sync::Mutex<CatalogPanel>>,
     pub tag_panel: std::sync::Arc<std::sync::Mutex<TagPanel>>,
@@ -443,6 +444,7 @@ impl App {
             turn_started: None,
             skill_names: vec![],
             hinted_skills: std::collections::HashSet::new(),
+            queue: vec![],
             ollama: std::sync::Arc::new(std::sync::Mutex::new(OllamaPanel::default())),
             catalog: std::sync::Arc::new(std::sync::Mutex::new(CatalogPanel::default())),
             tag_panel: std::sync::Arc::new(std::sync::Mutex::new(TagPanel::default())),
@@ -864,10 +866,12 @@ impl App {
 
     pub async fn start_turn(&mut self, prompt: &str) {
         if self.turn_active {
-            self.push_notice(
-                Level::Warn,
-                "a turn is already running — Ctrl+C to cancel it",
-            );
+            self.queue.push(prompt.to_string());
+            let n = self.queue.len();
+            let preview: String = prompt.chars().take(60).collect();
+            self.push_system(&format!(
+                "[queued #{n} — runs when the current turn ends] {preview}"
+            ));
             return;
         }
         let (ev_tx, ev_rx) = mpsc::channel(256);

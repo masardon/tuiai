@@ -447,13 +447,32 @@ impl Agent {
         ),
         BError,
     > {
-        let mut rx = provider.chat_stream(req).await?;
+        let mut rx = tokio::select! {
+            r = provider.chat_stream(req) => r?,
+            _ = until_stopped(stop) => {
+                return Ok((String::new(), vec![], None, None));
+            }
+        };
         let mut text = String::new();
         let mut thinking = String::new();
         let mut calls: Vec<AccCall> = vec![];
         let mut usage = None;
         let mut finish: Option<FinishReason> = None;
-        while let Some(evt) = rx.recv().await {
+        loop {
+            let evt = tokio::select! {
+                e = rx.recv() => {
+                    match e {
+                        Some(e) => e,
+                        None => break,
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {
+                    if stop.load(Ordering::Relaxed) {
+                        return Ok((text, calls, usage, None));
+                    }
+                    continue;
+                }
+            };
             if stop.load(Ordering::Relaxed) {
                 return Ok((text, calls, usage, None));
             }
@@ -861,6 +880,15 @@ impl Agent {
         self.cfg
             .save()
             .map_err(|e| format!("could not save config: {e}"))
+    }
+}
+
+async fn until_stopped(stop: &Arc<AtomicBool>) {
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     }
 }
 

@@ -369,6 +369,12 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             Style::default().fg(Color::DarkGray),
         ));
     }
+    if !app.queue.is_empty() {
+        spans.push(Span::styled(
+            format!(" │ ⧗{} queued", app.queue.len()),
+            Style::default().fg(Color::Yellow),
+        ));
+    }
     spans.push(Span::styled(
         format!(" │ ↑{ti} ↓{to} session"),
         Style::default().fg(Color::DarkGray),

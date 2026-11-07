@@ -215,6 +215,10 @@ async fn handle_agent_event(app: &mut App, event: AgentEvent) {
             app.streaming_note = None;
             app.turn_started = None;
             app.follow_bottom();
+            if let Some(next) = app.queue.first().cloned() {
+                app.queue.remove(0);
+                app.start_turn(&next).await;
+            }
         }
         AgentEvent::Fatal { message } => {
             app.push_notice(Level::Error, &message);
@@ -638,7 +642,16 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             KeyCode::Char('c') | KeyCode::Char('C') => {
                 if app.turn_active {
                     app.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-                    app.push_system("[cancelling turn…]");
+                    let cleared = app.queue.len();
+                    app.queue.clear();
+                    if cleared > 0 {
+                        app.push_system(&format!(
+                            "[cancelling turn… also cleared {cleared} queued prompt{}]",
+                            if cleared == 1 { "" } else { "s" }
+                        ));
+                    } else {
+                        app.push_system("[cancelling turn…]");
+                    }
                 } else if app
                     .last_ctrl_c
                     .map(|t| t.elapsed() < Duration::from_secs(2))
@@ -735,5 +748,156 @@ fn history_down(app: &mut App) {
             app.history_idx = None;
             app.input.clear();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::App;
+    use crate::handle_agent_event;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use tuiai_core::protocol::AgentEvent;
+
+    static GLOBAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn chunked(lines: &[String]) -> String {
+        let mut out = String::new();
+        for line in lines {
+            let payload = format!("{}\n", line);
+            out.push_str(&format!("{:x}\r\n{}\r\n", payload.len(), payload));
+        }
+        out.push_str("0\r\n\r\n");
+        out
+    }
+
+    fn sse(lines: &[String]) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{}",
+            chunked(lines)
+        )
+    }
+
+    fn delta(content: &str) -> String {
+        let v = serde_json::json!({"choices":[{"delta":{"content":content},"finish_reason":null}]});
+        format!("data: {v}")
+    }
+
+    fn finish(reason: &str) -> String {
+        let v = serde_json::json!({"choices":[{"delta":{},"finish_reason":reason}]});
+        format!("data: {v}")
+    }
+
+    async fn mock_server(responses: Vec<String>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            for resp in responses {
+                let (mut sock, _) = listener.accept().await.expect("accept");
+                let mut buf = vec![0u8; 8192];
+                let _ =
+                    tokio::time::timeout(std::time::Duration::from_secs(2), sock.read(&mut buf))
+                        .await;
+                sock.write_all(resp.as_bytes()).await.unwrap();
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_millis(300),
+                    sock.read(&mut buf),
+                )
+                .await;
+                sock.shutdown().await.ok();
+            }
+        });
+        format!("http://{}", addr)
+    }
+
+    #[allow(clippy::field_reassign_with_default)]
+    fn mock_cfg(base: String) -> tuiai_core::config::Config {
+        let mut cfg = tuiai_core::config::Config::default();
+        cfg.backend = "mock".into();
+        cfg.backends.insert(
+            "mock".into(),
+            tuiai_core::config::BackendProfile {
+                base_url: base,
+                model: "test-model".into(),
+                api_key: "sk-x".into(),
+                kind: Some("openai".into()),
+                reasoning_effort: None,
+                max_tokens: None,
+            },
+        );
+        cfg.retries = 1;
+        cfg.tools_enabled = true;
+        cfg
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn queued_prompt_runs_after_turn_ends() {
+        let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("tuiai-tui-queue-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+        let round1 = sse(&[
+            delta("first done"),
+            finish("stop"),
+            "data: [DONE]".to_string(),
+        ]);
+        let round2 = sse(&[
+            delta("second done"),
+            finish("stop"),
+            "data: [DONE]".to_string(),
+        ]);
+        let base = mock_server(vec![round1, round2]).await;
+
+        let mut app = App::new(mock_cfg(base));
+        std::env::set_current_dir(&dir).unwrap();
+
+        app.start_turn("first question").await;
+        assert!(app.turn_active, "first turn runs");
+        app.start_turn("second question").await;
+        assert!(app.turn_active, "still the first turn");
+        assert_eq!(app.queue, vec!["second question".to_string()]);
+
+        let mut turns_done = 0;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while turns_done < 2 && std::time::Instant::now() < deadline {
+            let ev = {
+                let rx = app.ev_rx.as_mut().expect("ev_rx during turn");
+                tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+                    .await
+                    .ok()
+                    .flatten()
+            };
+            let Some(ev) = ev else { break };
+            if matches!(ev, AgentEvent::TurnEnd { .. }) {
+                turns_done += 1;
+            }
+            handle_agent_event(&mut app, ev).await;
+        }
+        assert_eq!(turns_done, 2, "both turns should complete");
+        assert!(app.queue.is_empty());
+        assert!(!app.turn_active);
+        let transcript: String = app
+            .transcript
+            .iter()
+            .map(|l| l.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            transcript.contains("first done"),
+            "first reply shown: {transcript}"
+        );
+        assert!(
+            transcript.contains("second done"),
+            "second reply shown: {transcript}"
+        );
+        assert!(
+            transcript.contains("queued #1"),
+            "queue notice shown: {transcript}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
