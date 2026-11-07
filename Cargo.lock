@@ -2081,6 +2081,7 @@ dependencies = [
  "crossterm",
  "futures",
  "ratatui",
+ "regex",
  "serde_json",
  "tokio",
  "tuiai-core",

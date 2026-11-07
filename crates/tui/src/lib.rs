@@ -1,6 +1,7 @@
 mod app;
 mod input;
 mod markdown;
+mod mermaid_render;
 mod ui;
 
 use std::time::Duration;

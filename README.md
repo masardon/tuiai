@@ -78,6 +78,10 @@ Add `--tools true` to allow edits, `-y` to auto-approve, `-j` for JSON-lines, `-
 
 ---
 
+## Rendering
+
+Assistant replies are rendered as rich markdown: headings, lists (incl. nested/task), tables, blockquotes, inline `code`, **bold**/_italic_/`***both***`, ~~strike~~, links, and images. Code blocks get syntax coloring (keywords, strings, numbers, comments) on a dark surface. **Mermaid diagrams render as ASCII art** — `flowchart`/`graph` (boxes, ▼ rails, `├─/└─` branches, edge labels, back-edge markers) and `sequenceDiagram` (participants, solid/dashed/crossed arrows); unsupported types fall back to a labeled source block.
+
 ## Operating the TUI
 
 ### Keys
@@ -441,7 +445,7 @@ Uninstall with `./manage.sh uninstall`; add `--purge` to also delete config, his
 ## Development
 
 ```bash
-cargo test --workspace     # 144 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
+cargo test --workspace     # 159 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 

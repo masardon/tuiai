@@ -26,6 +26,7 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 - [x] Parallel safe tool calls (`parallel_tools`, order-preserving JoinSet) and `spawn_agent` subagents (plan-only children, depth + concurrency guards, shared cancel, `subagent-*` tagged sessions) — locked by tests
 - [x] Context-based skill hints (`suggest_skill` keyword matcher over name/description, once per skill per session, `skill_hints` config toggle) — termux-ai tip parity, locked by tests
 - [x] Ollama: HTTP DELETE for /api/delete (405 fix), status probe with 3s timeout, live panel refresh every 5s, thinking-only replies surfaced as the answer — locked by tests
+- [x] Markdown rendering: nested/`***` emphasis, double-backtick code, setext headings, `~~~` fences, HR variants, trailing hashes, images; code syntax coloring; ASCII mermaid rendering (flowchart + sequence) with fallback — locked by tests
 - [x] fetch_url — SSRF guard validating EVERY redirect hop, private/CGNAT/IPv4-in-IPv6/6to4/NAT64 ranges, github token only on api.github.com, ~500KB cap
 - [x] web_search (DDG HTML + Wikipedia API fallback)
 - [x] git tool (read actions any mode; stage/commit Build+confirm)
