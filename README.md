@@ -63,7 +63,7 @@ The first screen is ready for a prompt. Type your request and press **Enter**.
 - Start in **PLAN** mode (read-only). Ask: *“graphify this repo and outline the API.”*
 - TuiAi streams the answer and shows each tool step (`⚙ graphify … ✓`).
 - To let it write files, press **Ctrl+T** (or type `/build`).
-- Before any write/command batch it shows a **confirmation modal** with the full arguments:
+- Before any write/command batch it shows a styled **confirmation modal** (tool name, `path`/`command` first, long file contents previewed as `N chars, multi-line` instead of raw JSON):
   - `y` — approve this batch
   - `a` — approve everything for the rest of this turn
   - `n` / `Enter` / `Esc` — reject (default)
@@ -449,7 +449,7 @@ Uninstall with `./manage.sh uninstall`; add `--purge` to also delete config, his
 ## Development
 
 ```bash
-cargo test --workspace     # 162 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
+cargo test --workspace     # 163 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 

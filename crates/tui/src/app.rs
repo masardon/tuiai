@@ -67,7 +67,7 @@ pub enum Popup {
     },
     Confirm {
         id: u64,
-        lines: Vec<String>,
+        lines: Vec<Line<'static>>,
         selected: usize,
     },
 }
@@ -1313,19 +1313,183 @@ impl App {
         }
     }
 
-    pub fn confirm_lines(&self, calls: &[tuiai_core::protocol::ConfirmCall]) -> Vec<String> {
-        let mut out = vec!["Approve these actions?".to_string(), String::new()];
-        for c in calls {
-            out.push(format!("▸ {} — {}", c.name, c.summary));
-            let pretty = serde_json::to_string_pretty(&c.args).unwrap_or_default();
-            for l in pretty.lines().take(30) {
-                out.push(format!("    {l}"));
-            }
-            out.push(String::new());
-        }
-        out.push("[y] approve · [a] approve all this turn · [n] decline (default)".to_string());
-        out
+    pub fn confirm_lines(&self, calls: &[tuiai_core::protocol::ConfirmCall]) -> Vec<Line<'static>> {
+        confirm_lines(calls)
     }
+}
+
+pub fn confirm_lines(calls: &[tuiai_core::protocol::ConfirmCall]) -> Vec<Line<'static>> {
+    let warn = Style::default()
+        .fg(Color::Yellow)
+        .add_modifier(Modifier::BOLD);
+    let mut out = vec![];
+    let plural = if calls.len() == 1 { "" } else { "s" };
+    out.push(Line::from(vec![
+        Span::styled("⚠ ", warn),
+        Span::styled(
+            format!(
+                "the assistant requests {} action{plural} — review before approving",
+                calls.len()
+            ),
+            warn,
+        ),
+    ]));
+    out.push(Line::styled("", Style::default()));
+    for (i, c) in calls.iter().enumerate() {
+        let mut spans: Vec<Span<'static>> = vec![];
+        if calls.len() > 1 {
+            spans.push(Span::styled(
+                format!("{}. ", i + 1),
+                Style::default().fg(Color::Yellow),
+            ));
+        }
+        spans.push(Span::styled(
+            c.name.clone(),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ));
+        out.push(Line::from(spans));
+        out.extend(confirm_arg_lines(&c.args));
+        out.push(Line::styled("", Style::default()));
+    }
+    out.push(Line::from(vec![
+        Span::styled(
+            "[y] ",
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("approve    ", Style::default()),
+        Span::styled(
+            "[a] ",
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("approve rest of turn    ", Style::default()),
+        Span::styled(
+            "[n] ",
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("decline (default)", Style::default()),
+    ]));
+    out
+}
+
+const ARG_PRIORITY: &[&str] = &["path", "command", "url", "find", "replace", "todos"];
+
+const PREVIEW_KEYS: &[&str] = &["content", "replace", "find", "text"];
+
+fn confirm_arg_lines(args: &serde_json::Value) -> Vec<Line<'static>> {
+    let key_style = Style::default().fg(Color::DarkGray);
+    let val_style = Style::default().fg(Color::Reset);
+    let preview_style = Style::default().fg(Color::DarkGray);
+    let mut out = vec![];
+    let Some(obj) = args.as_object() else {
+        if !args.is_null() {
+            out.push(Line::styled(
+                format!("  {args}"),
+                Style::default().fg(Color::Reset),
+            ));
+        }
+        return out;
+    };
+    let mut keys: Vec<&String> = obj.keys().collect();
+    keys.sort_by_key(|k| {
+        ARG_PRIORITY
+            .iter()
+            .position(|p| p == k)
+            .unwrap_or(ARG_PRIORITY.len())
+    });
+    for k in keys {
+        let v = &obj[k];
+        let str_val = v.as_str();
+        let is_blob = str_val
+            .map(|s| PREVIEW_KEYS.contains(&k.as_str()) && (s.contains('\n') || s.len() > 120))
+            .unwrap_or(false);
+        if is_blob {
+            let s = str_val.unwrap_or("");
+            let lines = wrap_indent(s, 4, 72, 8);
+            out.push(Line::from(vec![
+                Span::styled(format!("  {k}: "), key_style),
+                Span::styled(
+                    format!(
+                        "{} chars{}",
+                        s.chars().count(),
+                        if s.contains('\n') { ", multi-line" } else { "" }
+                    ),
+                    key_style,
+                ),
+            ]));
+            for l in lines {
+                out.push(Line::styled(l, preview_style));
+            }
+        } else if let Some(s) = str_val {
+            for (li, l) in wrap_indent(s, 2, 74, 6).into_iter().enumerate() {
+                if li == 0 {
+                    out.push(Line::from(vec![
+                        Span::styled(format!("  {k}: "), key_style),
+                        Span::styled(l.trim_start().to_string(), val_style),
+                    ]));
+                } else {
+                    out.push(Line::styled(l, val_style));
+                }
+            }
+        } else {
+            let compact = match v {
+                serde_json::Value::Bool(b) => b.to_string(),
+                serde_json::Value::Number(n) => n.to_string(),
+                serde_json::Value::Null => "null".into(),
+                other => {
+                    let s = other.to_string();
+                    s.chars().take(100).collect()
+                }
+            };
+            out.push(Line::from(vec![
+                Span::styled(format!("  {k}: "), key_style),
+                Span::styled(compact, val_style),
+            ]));
+        }
+    }
+    out
+}
+
+fn wrap_indent(text: &str, indent: usize, width: usize, max_lines: usize) -> Vec<String> {
+    let indent_s = " ".repeat(indent);
+    let mut all: Vec<String> = vec![];
+    for seg in text.lines() {
+        if seg.trim().is_empty() {
+            all.push(String::new());
+            continue;
+        }
+        let mut cur: Option<String> = None;
+        for word in seg.split_whitespace() {
+            match &mut cur {
+                Some(c) => {
+                    if indent + c.chars().count() + 1 + word.chars().count() <= width {
+                        c.push(' ');
+                        c.push_str(word);
+                    } else {
+                        all.push(format!("{indent_s}{c}"));
+                        cur = Some(word.to_string());
+                    }
+                }
+                None => cur = Some(word.to_string()),
+            }
+        }
+        if let Some(c) = cur {
+            all.push(format!("{indent_s}{c}"));
+        }
+        if all.len() > max_lines * 4 {
+            break;
+        }
+    }
+    if all.len() > max_lines {
+        all.truncate(max_lines);
+        all.push(format!("{indent_s}…"));
+    }
+    all
 }
 
 fn copy_to_clipboard(text: &str) -> bool {
@@ -1389,6 +1553,49 @@ fn base64(data: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn confirm_lines_are_structured() {
+        let calls = vec![
+            tuiai_core::protocol::ConfirmCall {
+                name: "write_file".into(),
+                args: serde_json::json!({
+                    "content": "# Title\n\nsome long body text here ".repeat(20),
+                    "path": "docs/plan.md"
+                }),
+                summary: "write_file(...)".into(),
+            },
+            tuiai_core::protocol::ConfirmCall {
+                name: "run_command".into(),
+                args: serde_json::json!({"command": "cargo build --release"}),
+                summary: "run_command(...)".into(),
+            },
+        ];
+        let lines = confirm_lines(&calls);
+        let text: String = lines
+            .iter()
+            .map(|l| l.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("2 actions"), "header counts actions: {text}");
+        assert!(text.contains("write_file"), "tool name shown");
+        assert!(text.contains("run_command"), "second tool shown");
+        assert!(text.contains("path: docs/plan.md"), "path first: {text}");
+        assert!(
+            text.contains("command: cargo build --release"),
+            "command inline: {text}"
+        );
+        assert!(
+            text.contains("chars, multi-line"),
+            "blob preview mode: {text}"
+        );
+        assert!(text.contains('…'), "blob truncated with ellipsis: {text}");
+        assert!(!text.contains("\\n"), "no escaped newlines: {text}");
+        assert!(text.contains("[y]"), "key hints present");
+        assert!(
+            !lines.iter().any(|l| l.to_string().len() > 200),
+            "no monster lines"
+        );
+    }
     #[test]
     fn base64_encodes() {
         assert_eq!(base64(b"hi"), "aGk=");

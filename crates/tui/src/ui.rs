@@ -904,22 +904,17 @@ fn draw_list(f: &mut Frame, area: Rect, title: &str, items: &[String], selected:
     f.render_stateful_widget(list, rect, &mut state);
 }
 
-fn draw_confirm(f: &mut Frame, area: Rect, lines: &[String], selected: usize) {
+fn draw_confirm(f: &mut Frame, area: Rect, lines: &[Line<'static>], selected: usize) {
     let rect = centered(area, 80, 70);
     f.render_widget(Clear, rect);
     let visible = rect.height.saturating_sub(2) as usize;
     let start = selected.saturating_sub(visible.saturating_sub(1));
-    let shown: Vec<Line> = lines
-        .iter()
-        .skip(start)
-        .take(visible)
-        .map(|l| Line::styled(l.clone(), Style::default().fg(Color::Reset)))
-        .collect();
+    let shown: Vec<Line> = lines.iter().skip(start).take(visible).cloned().collect();
     let para = Paragraph::new(shown)
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(" confirmation ")
+                .title(" approval required ")
                 .border_style(Style::default().fg(Color::Yellow)),
         )
         .wrap(Wrap { trim: false });
