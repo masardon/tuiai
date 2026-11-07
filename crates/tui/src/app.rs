@@ -61,6 +61,10 @@ pub enum Popup {
         selected: usize,
         delete_armed: bool,
     },
+    Queue {
+        selected: usize,
+        delete_armed: bool,
+    },
     Confirm {
         id: u64,
         lines: Vec<String>,
@@ -174,6 +178,11 @@ pub const HELP_ITEMS: &[HelpItem] = &[
     HelpItem {
         command: "/sessions",
         desc: "list + load past sessions",
+        prefill: false,
+    },
+    HelpItem {
+        command: "/queue",
+        desc: "view + manage queued prompts",
         prefill: false,
     },
     HelpItem {
@@ -946,6 +955,12 @@ impl App {
                 } else {
                     "[sidebar off]"
                 });
+            }
+            "/queue" => {
+                self.popup = Popup::Queue {
+                    selected: 0,
+                    delete_armed: false,
+                };
             }
             "/sessions" => {
                 let found = {

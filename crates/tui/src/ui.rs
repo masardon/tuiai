@@ -102,6 +102,31 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             };
             draw_list(f, f.area(), title, items, *selected)
         }
+        Popup::Queue {
+            selected,
+            delete_armed,
+        } => {
+            let items: Vec<String> = app
+                .queue
+                .iter()
+                .enumerate()
+                .map(|(i, q)| {
+                    let preview: String = q.chars().take(80).collect();
+                    format!("{}. {}", i + 1, preview)
+                })
+                .collect();
+            let items = if items.is_empty() {
+                vec!["(queue is empty)".to_string()]
+            } else {
+                items
+            };
+            let title = if *delete_armed {
+                " queue (press d again to delete, Esc to cancel) "
+            } else {
+                " queue (↑↓ move · d delete · c clear all · Esc) "
+            };
+            draw_list(f, f.area(), title, &items, (*selected).min(items.len() - 1))
+        }
         Popup::Confirm {
             lines, selected, ..
         } => draw_confirm(f, f.area(), lines, *selected),
@@ -193,6 +218,28 @@ fn draw_sidebar(f: &mut Frame, app: &App, area: Rect) {
     }
     let (ti, to) = app.totals;
     lines.push(dim(format!(" session ↑{} ↓{}", fmt_num(ti), fmt_num(to))));
+
+    lines.push(section("queue"));
+    if app.queue.is_empty() {
+        lines.push(dim(" —"));
+    } else {
+        for (i, q) in app.queue.iter().take(5).enumerate() {
+            lines.push(Line::from(vec![
+                Span::styled(format!("{}. ", i + 1), Style::default().fg(Color::Yellow)),
+                Span::styled(
+                    fmt_chars(q, inner_w.saturating_sub(4)),
+                    if i == 0 {
+                        Style::default().fg(Color::Yellow)
+                    } else {
+                        Style::default().fg(Color::DarkGray)
+                    },
+                ),
+            ]));
+        }
+        if app.queue.len() > 5 {
+            lines.push(dim(format!(" +{} more (/queue)", app.queue.len() - 5)));
+        }
+    }
 
     lines.push(section("todos"));
     if app.todos.is_empty() {
@@ -370,8 +417,9 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         ));
     }
     if !app.queue.is_empty() {
+        let next: String = app.queue[0].chars().take(24).collect();
         spans.push(Span::styled(
-            format!(" │ ⧗{} queued", app.queue.len()),
+            format!(" │ ⧗{} queued · next: {next}", app.queue.len()),
             Style::default().fg(Color::Yellow),
         ));
     }

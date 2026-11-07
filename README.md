@@ -86,7 +86,7 @@ Assistant replies are rendered as rich markdown: headings, lists (incl. nested/t
 
 ### Queueing
 
-Pressing **Enter** while a turn is running queues the prompt instead of rejecting it (`[queued #N — …]` in the transcript, `⧗N queued` in the status bar); queued prompts run in order as each turn ends.
+Pressing **Enter** while a turn is running queues the prompt instead of rejecting it; queued prompts run in order as each turn ends. Visibility: the sidebar has a **queue** section (next 5 prompts, current first), the status bar shows `⧗N queued · next: <preview>`, and `/queue` opens a manager — `↑↓` move, `d` delete (press twice), `c` clear all, Esc close.
 
 ### Keys
 
@@ -449,7 +449,7 @@ Uninstall with `./manage.sh uninstall`; add `--purge` to also delete config, his
 ## Development
 
 ```bash
-cargo test --workspace     # 161 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
+cargo test --workspace     # 162 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 

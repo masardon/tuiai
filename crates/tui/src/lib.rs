@@ -452,6 +452,55 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             }
             return false;
         }
+        Popup::Queue { .. } => {
+            let (mut sel, mut armed) = (0usize, false);
+            if let Popup::Queue {
+                selected,
+                delete_armed,
+            } = &app.popup
+            {
+                sel = *selected;
+                armed = *delete_armed;
+            }
+            let len = app.queue.len();
+            match key.code {
+                KeyCode::Esc => app.popup = Popup::None,
+                KeyCode::Up => sel = sel.saturating_sub(1),
+                KeyCode::Down => sel = (sel + 1).min(len.saturating_sub(1)),
+                KeyCode::Char('d') | KeyCode::Char('D') => {
+                    if armed {
+                        if len > 0 {
+                            let idx = sel.min(len - 1);
+                            let removed = app.queue.remove(idx);
+                            app.push_system(&format!("[queue: removed] {removed}"));
+                            if idx + 1 >= app.queue.len() {
+                                sel = app.queue.len().saturating_sub(1);
+                            }
+                        }
+                    } else if len > 0 {
+                        armed = true;
+                    }
+                }
+                KeyCode::Char('c') | KeyCode::Char('C') => {
+                    let n = app.queue.len();
+                    app.queue.clear();
+                    let plural = if n == 1 { "" } else { "s" };
+                    app.push_system(&format!("[queue: cleared {n} prompt{plural}]"));
+                }
+                _ => {}
+            }
+            if app.queue.is_empty() {
+                armed = false;
+                sel = 0;
+            }
+            if matches!(app.popup, Popup::Queue { .. }) {
+                app.popup = Popup::Queue {
+                    selected: sel,
+                    delete_armed: armed,
+                };
+            }
+            return false;
+        }
         Popup::Sessions {
             items,
             ids,
@@ -898,6 +947,95 @@ mod tests {
             transcript.contains("queued #1"),
             "queue notice shown: {transcript}"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod queue_popup_tests {
+    use crate::app::{App, Popup};
+    use crate::handle_key;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    static GLOBAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn key(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn queue_popup_manages_items() {
+        let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("tuiai-tui-qp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+
+        #[allow(clippy::field_reassign_with_default)]
+        fn mock_cfg(base: String) -> tuiai_core::config::Config {
+            let mut cfg = tuiai_core::config::Config::default();
+            cfg.backend = "mock".into();
+            cfg.backends.insert(
+                "mock".into(),
+                tuiai_core::config::BackendProfile {
+                    base_url: base,
+                    model: "m".into(),
+                    api_key: String::new(),
+                    kind: Some("openai".into()),
+                    reasoning_effort: None,
+                    max_tokens: None,
+                },
+            );
+            cfg
+        }
+        let mut app = App::new(mock_cfg(format!("http://{addr}")));
+        app.queue = vec!["first up".into(), "second one".into()];
+
+        app.handle_command("/queue").await;
+        assert!(matches!(app.popup, Popup::Queue { .. }), "popup opens");
+
+        handle_key(&mut app, key('d')).await;
+        assert!(
+            matches!(
+                app.popup,
+                Popup::Queue {
+                    delete_armed: true,
+                    ..
+                }
+            ),
+            "first d arms"
+        );
+        assert_eq!(app.queue.len(), 2, "armed press does not delete yet");
+        handle_key(&mut app, key('d')).await;
+        assert_eq!(
+            app.queue,
+            vec!["second one".to_string()],
+            "armed d removes selected"
+        );
+        assert!(matches!(app.popup, Popup::Queue { .. }), "popup stays open");
+
+        handle_key(&mut app, key('c')).await;
+        assert!(app.queue.is_empty(), "c clears all");
+        assert!(
+            matches!(
+                app.popup,
+                Popup::Queue {
+                    delete_armed: false,
+                    ..
+                }
+            ),
+            "disarmed when empty"
+        );
+        handle_key(&mut app, key('d')).await;
+        assert!(app.queue.is_empty(), "d on empty is a no-op");
+
+        handle_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)).await;
+        assert!(matches!(app.popup, Popup::None), "esc closes");
         std::fs::remove_dir_all(&dir).ok();
     }
 }
