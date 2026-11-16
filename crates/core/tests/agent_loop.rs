@@ -713,3 +713,56 @@ async fn stop_interrupts_silent_stream() {
     );
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test]
+#[allow(clippy::field_reassign_with_default, clippy::await_holding_lock)]
+async fn stateless_tools_off_ignores_tool_calls_and_skips_store() {
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("tuiai-agent-stateless-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+    let round = sse(&[
+        tool_call_delta(0, "call_1", "read_file", r#"{"path":"hello.txt"}"#),
+        finish("tool_calls"),
+        "data: [DONE]".to_string(),
+    ]);
+    let base = mock_server(vec![round]).await;
+
+    let mut agent = Agent::new(mock_cfg(base));
+    agent.workspace = None;
+    agent.set_stateless(true);
+    agent.set_tools_enabled(false);
+    std::env::set_current_dir(&dir).unwrap();
+
+    let (ev_tx, mut ev_rx) = mpsc::channel(128);
+    let (_confirm_tx, confirm_rx) = mpsc::channel(4);
+    tokio::spawn(async move {
+        agent
+            .run_turn("do not touch files", ev_tx, Some(confirm_rx))
+            .await
+    });
+
+    let mut saw_tool_result = false;
+    let mut turn_ok = false;
+    while let Some(ev) = ev_rx.recv().await {
+        match ev {
+            AgentEvent::ToolResult { .. } => saw_tool_result = true,
+            AgentEvent::TurnEnd { ok, .. } => turn_ok = true && ok,
+            _ => {}
+        }
+    }
+
+    assert!(
+        !saw_tool_result,
+        "tools=false must never execute tool calls"
+    );
+    assert!(turn_ok, "turn should still finish successfully");
+    let store = tuiai_core::store::Store::open();
+    assert!(
+        store.last_conv_in_workspace("").is_none(),
+        "stateless turns must not create a conversation"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

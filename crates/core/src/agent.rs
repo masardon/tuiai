@@ -23,6 +23,9 @@ pub struct Agent {
     pub conv_id: Option<String>,
     pub messages: Vec<ChatMessage>,
     pub build_mode: bool,
+    pub tools_enabled: bool,
+    pub stateless: bool,
+    pub extra_system: Option<String>,
     pub session_skills: Vec<(String, String)>,
     pub stop: Arc<AtomicBool>,
     pub auto_approve_turn: bool,
@@ -66,6 +69,9 @@ impl Agent {
             workspace,
             conv_id: None,
             messages: vec![],
+            tools_enabled: true,
+            stateless: false,
+            extra_system: None,
             session_skills: vec![],
             stop: Arc::new(AtomicBool::new(false)),
             auto_approve_turn: false,
@@ -164,6 +170,12 @@ impl Agent {
 
     fn system_messages(&self) -> Vec<ChatMessage> {
         let mut sys = self.cfg.effective_system_prompt();
+        if let Some(extra) = &self.extra_system {
+            if !extra.trim().is_empty() {
+                sys.push_str("\n\n# Request-specific instructions\n");
+                sys.push_str(extra);
+            }
+        }
         for (name, body) in &self.session_skills {
             sys.push_str(&format!("\n\n# Active skill: {name}\n{body}"));
         }
@@ -228,14 +240,19 @@ impl Agent {
         self.stop.store(false, Ordering::SeqCst);
         self.auto_approve_turn = false;
         let _ = ev.send(AgentEvent::TurnStart).await;
-        if self.conv_id.is_none() {
-            let title: String = prompt.chars().take(60).collect();
-            self.new_session(None, &title);
-        }
-        let conv_id = self.conv_id.clone().unwrap();
+        let conv_id = if self.stateless {
+            None
+        } else {
+            if self.conv_id.is_none() {
+                let title: String = prompt.chars().take(60).collect();
+                self.new_session(None, &title);
+            }
+            let id = self.conv_id.clone().unwrap();
+            self.store.append_msg(&id, "user", prompt, None);
+            Some(id)
+        };
         let attached = self.attach_files(prompt, &ev);
         self.messages.push(ChatMessage::user(attached));
-        self.store.append_msg(&conv_id, "user", prompt, None);
 
         let ctx = {
             let mut tctx = ToolCtx::new(
@@ -247,7 +264,11 @@ impl Agent {
             tctx.todos = self.todos.clone();
             Arc::new(tctx)
         };
-        let tool_defs = tools::schemas(self.build_mode);
+        let tool_defs = if self.tools_enabled {
+            tools::schemas(self.build_mode)
+        } else {
+            vec![]
+        };
         let window = self.provider.window(&self.cfg);
         let compact_budget = (window as f64 * self.cfg.compact_at) as u64;
 
@@ -309,7 +330,7 @@ impl Agent {
             if let Some((input, output)) = usage {
                 self.totals = (self.totals.0 + input, self.totals.1 + output);
                 self.store
-                    .log_usage(&self.provider.model(), input, output, Some(&conv_id));
+                    .log_usage(&self.provider.model(), input, output, conv_id.as_deref());
                 let _ = ev
                     .send(AgentEvent::Usage {
                         input_tokens: input,
@@ -332,8 +353,9 @@ impl Agent {
                 })
                 .collect();
 
-            let wants_tools =
-                matches!(finish, Some(FinishReason::ToolUse)) && !norm_calls.is_empty();
+            let wants_tools = self.tools_enabled
+                && matches!(finish, Some(FinishReason::ToolUse))
+                && !norm_calls.is_empty();
             let truncated = matches!(finish, Some(FinishReason::Length));
 
             if !wants_tools {
@@ -413,8 +435,9 @@ impl Agent {
         if !final_reply.trim().is_empty() {
             self.messages
                 .push(ChatMessage::assistant(final_reply.clone(), vec![]));
-            self.store
-                .append_msg(&conv_id, "assistant", &final_reply, None);
+            if let Some(id) = &conv_id {
+                self.store.append_msg(id, "assistant", &final_reply, None);
+            }
         }
         if !changed_files.is_empty() {
             changed_files.dedup();
@@ -836,6 +859,24 @@ impl Agent {
             message: "context compacted (old tool results → snippets, oldest messages dropped)"
                 .into(),
         });
+    }
+
+    pub fn set_extra_system(&mut self, system: Option<String>) {
+        self.extra_system = system.filter(|s| !s.trim().is_empty());
+    }
+
+    pub fn set_tools_enabled(&mut self, enabled: bool) {
+        self.tools_enabled = enabled;
+    }
+
+    pub fn set_stateless(&mut self, stateless: bool) {
+        self.stateless = stateless;
+        if stateless {
+            self.conv_id = None;
+            self.messages.clear();
+            self.session_skills.clear();
+            self.todos.lock().unwrap().clear();
+        }
     }
 
     pub fn set_model(&mut self, model: &str) -> Result<(), String> {

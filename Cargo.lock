@@ -2041,6 +2041,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tuiai-client"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "futures",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tuiai-core",
+]
+
+[[package]]
 name = "tuiai-core"
 version = "0.1.0"
 dependencies = [
@@ -2071,6 +2084,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tower",
  "tuiai-core",
 ]
 

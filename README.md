@@ -218,24 +218,32 @@ Verify and call it:
 TOKEN=$(tuiai config get token | tr -d '"')
 
 curl -s localhost:8787/health
-curl -s -H "Authorization: Bearer $TOKEN" localhost:8787/models
-curl -s -H "Authorization: Bearer $TOKEN" localhost:8787/sessions
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8787/api/v1/status
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8787/api/v1/models
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8787/api/v1/sessions
 
-# stream one turn (SSE)
+# stream one turn (SSE); response header x-tuiai-chat-id enables cancellation
 curl -N -X POST \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"prompt":"run the tests","build":true}' \
-  localhost:8787/chat
+  localhost:8787/api/v1/chat
 
 # approve a pending tool batch (id comes from the SSE events)
 curl -X POST -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"approved":true}' \
-  localhost:8787/confirm/1
+  localhost:8787/api/v1/confirm/1
+
+# OpenAI-compatible facade
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8787/v1/models
+curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"active","messages":[{"role":"user","content":"hello"}]}' \
+  localhost:8787/v1/chat/completions
 ```
 
-Routes: `GET /health` · `GET /models` · `GET /sessions` · `POST /chat` (SSE) · `POST /confirm/{id}`. It binds `127.0.0.1` only. Pass `--token <value>` to override the stored token for a run.
+Routes: `GET /health` · `GET /api/v1/status|capabilities|models|sessions` · `POST /api/v1/chat` (SSE or JSON) · `POST /api/v1/cancel/{id}` · `DELETE /api/v1/sessions/{id}` · `POST /api/v1/confirm/{id}` · `GET /openapi.json` · `GET /v1/models` · `POST /v1/chat/completions`. Legacy `/models`, `/sessions`, `/chat`, and `/confirm/{id}` remain. It binds `127.0.0.1` only. Pass `--token <value>` to override the stored token for a run.
 
 ### 4. MCP server (stdio)
 
@@ -458,7 +466,7 @@ shortcuts, `verify` (the CI gate: fmt --check + clippy + tests), `install
 [--local|--from-release]`, `uninstall [--purge]`, `update`, and `release`
 (bump → verify → release build → tag → push → install).
 
-Crates: `tuiai-core` (protocol · backends · tools/sandbox · agent · store · mermaid) · `tuiai-tui` · `tuiai-server` (axum + MCP) · `tuiai` (CLI).
+Crates: `tuiai-core` (protocol · backends · tools/sandbox · agent · store · mermaid) · `tuiai-tui` · `tuiai-server` (axum + MCP + OpenAI facade) · `tuiai-client` (Rust API client) · `tuiai` (CLI).
 
 Long-running checks live in [`docs/SOAK.md`](docs/SOAK.md). Security review:
 [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md). Operations:

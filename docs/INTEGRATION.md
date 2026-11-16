@@ -2,13 +2,14 @@
 
 **Audience:** apps and agents that want to use TuiAi — either its AI backend
 (chat with tools) or its sandboxed toolset.
-**Last updated:** 2026-11-06.
+**Last updated:** 2026-11-16.
 
-TuiAi exposes two surfaces. Pick by what you need:
+TuiAi exposes three surfaces. Pick by what you need:
 
 | You want… | Surface | Start with |
 | :-- | :-- | :-- |
-| TuiAi as an **AI backend** (prompt in → streamed reply out, tools included) | HTTP daemon | `tuiai serve` |
+| TuiAi as an **AI backend** (prompt in → streamed reply out, tools included) | Native HTTP API | `tuiai serve` + `/api/v1` |
+| Drop-in **OpenAI client** compatibility | OpenAI-compatible facade | `tuiai serve` + `/v1` |
 | TuiAi's **tools** inside another AI client (Claude Desktop, Cursor, …) | MCP stdio server | `tuiai mcp` |
 
 The MCP server has **no chat**: its `chat` tool is rejected by design because a
@@ -73,13 +74,28 @@ tuiai serve --port 8787
 | Route | Method | Purpose |
 | :-- | :-- | :-- |
 | `/health` | GET | liveness (no auth) |
-| `/models` | GET | models available under the active backend |
-| `/sessions` | GET | saved sessions (id, title, updated) |
-| `/mcp/approvals` | GET | recent audit entries |
-| `/chat` | POST | run an agent turn, stream events |
-| `/confirm/:id` | POST | resolve a `confirm_required` |
+| `/models` | GET | legacy model list |
+| `/sessions` | GET | legacy session list |
+| `/mcp/approvals` | GET | legacy approval audit list |
+| `/chat` | POST | legacy agent turn (same handler as `/api/v1/chat`) |
+| `/confirm/:id` | POST | legacy confirmation |
+| `/api/v1/status` | GET | active provider, model, locality, context window |
+| `/api/v1/capabilities` | GET | supported/unsupported features |
+| `/api/v1/models` | GET | models with provider/locality metadata |
+| `/api/v1/chat` | POST | native agent turn; SSE or JSON |
+| `/api/v1/cancel/{id}` | POST | request cancellation of a running chat |
+| `/api/v1/sessions` | GET | saved sessions (id, title, updated) |
+| `/api/v1/sessions/{id}` | DELETE | delete a session and its messages |
+| `/api/v1/approvals` | GET | recent audit entries |
+| `/api/v1/confirm/{id}` | POST | resolve a `confirm_required` |
+| `/openapi.json` | GET | OpenAPI 3.1 contract |
+| `/v1/models` | GET | OpenAI-compatible model list |
+| `/v1/chat/completions` | POST | OpenAI-compatible chat (JSON or SSE) |
 
-### 2.1 `POST /chat` body
+Native streaming responses include the header `x-tuiai-chat-id`; pass that id
+to `/api/v1/cancel/{id}` to stop the turn.
+
+### 2.1 `POST /api/v1/chat` body
 
 | Field | Type | Default | Meaning |
 | :-- | :-- | :-- | :-- |
@@ -89,8 +105,31 @@ tuiai serve --port 8787
 | `model` | string? | config | per-request model override |
 | `auto_approve` | bool? | `false` | approve every confirmation automatically (audited as `auto-approved`) |
 | `resume` | bool? | `true` | `false` starts a fresh session under the same tag |
+| `system` | string? | — | extra request-specific system instructions |
+| `tools` | bool? | `true` | `false` disables all tool definitions and tool execution |
+| `temperature` | number? | config | per-request sampling temperature |
+| `max_tokens` | integer? | config | per-request output limit |
+| `max_completion_tokens` | integer? | — | alias for `max_tokens` |
+| `stateless` | bool? | `false` | do not load or persist a session |
+| `stream` | bool? | `true` | `false` returns one collected JSON response |
 
-### 2.2 Event stream
+Non-streaming requests with tools enabled require `auto_approve=true`, because
+there is no open stream on which to answer `confirm_required`. Use
+`tools=false` for plain generation or keep streaming enabled.
+
+### 2.2 Native JSON response (`stream=false`)
+
+```json
+{
+  "ok": true,
+  "reply": "…",
+  "usage": {"prompt_tokens": 12, "completion_tokens": 34, "total_tokens": 46},
+  "changed_files": [],
+  "notices": []
+}
+```
+
+### 2.3 Event stream
 
 Each `data:` payload is `{"type": …}` with `snake_case` tagging:
 
@@ -114,17 +153,61 @@ that `id` — inspect every call before approving. Body is
 `{"approved": true|false}`. Without `auto_approve`, an unanswered confirmation
 waits; decide, or the turn stalls.
 
-### 2.3 curl smoke test
+### 2.4 curl smoke test
 
 ```bash
 TOKEN=$(tuiai config get token | tr -d '"')
 curl -s http://127.0.0.1:8787/health
-curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8787/models
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8787/api/v1/status
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8787/api/v1/models
 curl -N -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"prompt":"hello","session":"demo"}' http://127.0.0.1:8787/chat
+  -d '{"prompt":"hello","session":"demo"}' http://127.0.0.1:8787/api/v1/chat
 ```
 
-## 3. Python client
+## 3. OpenAI-compatible facade (`/v1`)
+
+Point any OpenAI SDK at the daemon with the TuiAi bearer token as the API key:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8787/v1", api_key=TOKEN)
+response = client.chat.completions.create(
+    model="active",
+    messages=[{"role": "user", "content": "hello"}],
+    stream=True,
+)
+for chunk in response:
+    print(chunk.choices[0].delta.content or "", end="")
+```
+
+Supported: `model` (`active` or an explicit model id), `messages`, `stream`,
+`stream_options.include_usage`, `temperature`, `max_tokens` /
+`max_completion_tokens`, function `tools`, `tool_choice` (`auto`/`none`), and
+`response_format` (`json_object` / `json_schema`, implemented as a system
+instruction). `n` must be `1`.
+
+Not supported on `/v1`: OpenAI Responses API, embeddings, images/audio,
+webhooks, and provider-specific fields. Use `/api/v1` for native agent events,
+sessions, approvals, and cancellation.
+
+### 3.1 Rust client
+
+`crates/client` provides `tuiai-client`:
+
+```rust
+let client = tuiai_client::TuiAiClient::from_env()?;
+let status = client.status().await?;
+let result = client
+    .chat_collect(tuiai_client::ChatRequest::new("hello").stateless())
+    .await?;
+```
+
+`ChatRequest` supports the native body fields; `client.chat()` returns a
+stream of `tuiai_core::protocol::AgentEvent`, and the stream exposes
+`chat_id` for `client.cancel(chat_id)`.
+
+## 4. Python client
 
 A runnable reference client lives at
 [`examples/tuiai_client.py`](../examples/tuiai_client.py) (`pip install
@@ -152,7 +235,7 @@ reply = ai.chat(
 )
 ```
 
-### 3.1 Patterns
+### 4.1 Patterns
 
 - **Multi-turn memory**: keep one `session` tag per user/thread; `resume`
   defaults to true. `resume=False` + tag starts over under the same tag.
@@ -162,11 +245,14 @@ reply = ai.chat(
   logged `auto-approved` — review `GET /mcp/approvals` afterwards.
 - **Model picker**: expose `models()` in your app, pass `model=` per request.
 
-## 4. Limits and gotchas
+## 5. Limits and gotchas
 
-- No OpenAI-compatible `/v1/chat/completions`; clients must speak this SSE
-  format (the Python example is the reference).
 - One shared bearer token for all clients; rotate via `tuiai config set token`.
+- `/v1` is a compatibility facade over the active provider, not a full OpenAI
+  platform replacement. Use `/api/v1` for sessions, approvals, cancellation,
+  and native agent events.
+- Native non-streaming requests with tools require `auto_approve=true`; prefer
+  streaming for interactive or write-capable flows.
 - Agent turns can run minutes; use no read-timeout (the daemon sends SSE
   keep-alives).
 - `confirm_required` waits indefinitely for `/confirm/:id` — always answer it

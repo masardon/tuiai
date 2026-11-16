@@ -13,3 +13,6 @@ serde_json = { workspace = true }
 futures = { workspace = true }
 rand = { workspace = true }
 async-stream = { workspace = true }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
