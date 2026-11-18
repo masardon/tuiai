@@ -1,0 +1,10 @@
+# Termux native builds: rustc's host triple (aarch64-linux-android) is
+# unversioned, so the cc crate passes clang an Android target without an API
+# level. ndk-sysroot >= 3x headers (sys/cdefs.h) hard-error on that:
+#   error: Unversioned target triples are not supported!
+# cc appends CFLAGS_<target> after its own flags and clang honors the last
+# --target, so this pins the versioned triple (same default as Termux clang).
+# Only applies when building for aarch64-linux-android; other hosts (gnu,
+# musl, darwin) are unaffected.
+[env]
+CFLAGS_aarch64_linux_android = "--target=aarch64-unknown-linux-android24"
