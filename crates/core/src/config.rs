@@ -144,7 +144,7 @@ pub const PRESETS: &[Preset] = &[
         id: "gemini",
         kind: ProfileKind::Gemini,
         base_url: "https://generativelanguage.googleapis.com",
-        model: "gemini-2.5-flash",
+        model: "gemini-3.8-flash",
         free: true,
         note: "free tier: Flash / Flash-Lite (native v1beta)",
     },

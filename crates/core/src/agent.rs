@@ -44,6 +44,7 @@ struct AccCall {
     id: String,
     name: String,
     json: String,
+    thought_signature: Option<String>,
 }
 
 enum BatchOutcome {
@@ -350,6 +351,7 @@ impl Agent {
                     },
                     name: c.name,
                     arguments: c.json,
+                    thought_signature: c.thought_signature,
                 })
                 .collect();
 
@@ -529,6 +531,7 @@ impl Agent {
                             id,
                             name,
                             json: String::new(),
+                            thought_signature: None,
                         });
                     }
                 }
@@ -541,6 +544,20 @@ impl Agent {
                             id: String::new(),
                             name: String::new(),
                             json,
+                            thought_signature: None,
+                        });
+                    }
+                }
+                Ok(StreamEvent::ToolCallSignature { index, signature }) => {
+                    if let Some(existing) = calls.iter_mut().find(|c| c.index == index) {
+                        existing.thought_signature = Some(signature);
+                    } else {
+                        calls.push(AccCall {
+                            index,
+                            id: String::new(),
+                            name: String::new(),
+                            json: String::new(),
+                            thought_signature: Some(signature),
                         });
                     }
                 }

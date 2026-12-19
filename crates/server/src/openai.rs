@@ -265,6 +265,7 @@ fn convert_request(
                     .unwrap_or_else(|| format!("call_{index}")),
                 name: call.function.name,
                 arguments: call.function.arguments.unwrap_or_else(|| "{}".into()),
+                thought_signature: None,
             })
             .collect();
 
@@ -422,6 +423,7 @@ async fn collect_completion(
             StreamEvent::ToolCallDelta { index, json } => {
                 calls.entry(index).or_default().arguments.push_str(&json);
             }
+            StreamEvent::ToolCallSignature { .. } => {}
             StreamEvent::Usage { input, output } => usage = (input, output),
             StreamEvent::Finish(reason) => {
                 finish = Some(reason);
@@ -544,6 +546,7 @@ fn openai_stream(
                         .unwrap_or_default(),
                     ));
                 }
+                Ok(StreamEvent::ToolCallSignature { .. }) => {}
                 Ok(StreamEvent::Usage { input, output }) => usage = Some((input, output)),
                 Ok(StreamEvent::Finish(reason)) => {
                     finish = Some(reason);
