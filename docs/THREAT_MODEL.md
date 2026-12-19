@@ -1,7 +1,7 @@
 # Threat Model
 
 **Audience:** security reviewers and operators deploying TuiAi.
-**Last updated:** 2026-11-06.
+**Last updated:** 2026-12-19.
 This model describes the current code, not a roadmap. Controls that are not in
 the tree are listed as residual risk.
 
@@ -28,6 +28,7 @@ flowchart LR
     User[User] -->|prompt / approvals| App[TuiAi process]
     App -->|API key + chat| LLM[Configured LLM endpoint]
     App -->|/api/*| Ollama[Local Ollama]
+    App -->|/inference/v1| Magnitude[Local Magnitude :10100]
     App -->|tools| FS[Workspace files]
     App -->|run_command| Shell[OS shell]
     App -->|fetch_url| Net[Internet]
@@ -52,10 +53,14 @@ web content, MCP/HTTP clients (authenticated but not trusted to be benign).
   `rg fd bat nl tac sha256sum md5sum strings jq realpath readlink basename
   dirname xxd id whoami`.
 - Output-writing flags are denied (`sort -o/--output`, `date -s/--set`,
-  `find -delete/-exec/-fprintf/...`, `git -c/--output`) and short flags are
-  canonicalized so they cannot be smuggled; `--flag=value` forms are matched
-  against the blocked list too. Command-executing flags on readers are denied
-  (`rg --pre`, `fd -x/-X/--exec/--exec-batch`).
+  `find -delete/-exec/-execdir/-ok/-okdir/-fprintf/-fls`, `git -c/-o/-O/--output/
+  --exec-path/--config-env/--git-dir/--work-tree/--no-index/--ext-diff/
+  --open-files-in-pager`). Blocked flags are checked **before** short-flag
+  expansion (and `find` skips short-flag bundling), and `--flag=value` forms
+  are matched against the blocked list too. Command-executing flags on readers
+  are denied (`rg --pre`, `fd -x/-X/--exec/--exec-batch`). Every spawned
+  pipeline child runs in its own process group (`process_group(0)`) so timeout
+  cleanup cannot signal TuiAi itself.
 - Toolchain metadata readers are subcommand-gated (no code execution):
   `cargo tree/metadata` require `--offline` (no registry/lockfile writes),
   `npm/pnpm/yarn` allow `ls/list/why/outdated/view/info`,
@@ -66,11 +71,16 @@ web content, MCP/HTTP clients (authenticated but not trusted to be benign).
 - Interpreters (`python3 python node rustc java deno bun`) are version-only:
   argv must be exactly `[prog, --version|-V|-version]`, so `-c`/`-e`/scripts
   are structurally impossible in Plan mode.
-- Git is limited to a read-only subcommand set with `core.fsmonitor` disabled.
+- Git is limited to a strict read-only subcommand set (`status`, `diff`, `log`,
+  `show`, `blame`, `shortlog`, `describe`, `rev-list`, `rev-parse`, `ls-files`,
+  `grep`) — `branch`, `tag`, and `remote` are excluded. Both `git_tool` and
+  Plan-mode `run_command` inject `-c core.fsmonitor=false -c core.pager=cat`
+  (and `diff.external=` in `plan.rs`).
 - Sensitive paths (`.ssh/`, `.aws/`, `.gnupg/`, `.netrc`, `.git/credentials`,
   `.env*`, `id_rsa*`, `/proc/self`, the TuiAi config) are blocked for read
   commands (`cat`-family, `rg`, `fd`, `bat`, `nl`, `tac`, `strings`, `xxd`,
-  `jq`).
+  `jq`), `read_file`, and `search_files` (including directory bases without a
+  trailing slash).
 
 ### 3.2 Build mode — writes behind confirmation
 
@@ -78,8 +88,11 @@ web content, MCP/HTTP clients (authenticated but not trusted to be benign).
   commands require a confirmation with a full argument preview, default **No**.
   `a` approves only the current turn, not the process lifetime.
 - Writes are confined to the canonicalized working directory. Parent directories
-  and the final target are resolved, including dangling symlinks, before the
-  boundary check (`sandbox_check`).
+  and the final target are resolved, including dangling relative `..` symlinks
+  via lexical normalization (`normalize_lexical`), before the boundary check
+  (`sandbox_check`).
+- Non-interactive `tuiai run` (piped stdin or `--json`) declines write/command
+  tool batches unless `-y` / `--yes` is explicitly passed.
 - `write_file` refuses to blank a non-empty file unless `allow_empty=true`.
 - Safe (read-only) calls within a batch execute concurrently, bounded by
   `parallel_tools` (default 6). Mutating calls execute strictly sequentially
@@ -95,8 +108,12 @@ web content, MCP/HTTP clients (authenticated but not trusted to be benign).
 
 - Only `http`/`https`.
 - Redirects are not followed automatically; every hop is validated (max 5).
-- Private, loopback, link-local, unspecified, multicast, CGNAT,
-  IPv4-mapped, 6to4, and NAT64 targets are rejected after DNS resolution.
+- Private, loopback, link-local, unspecified, broadcast, multicast, CGNAT,
+  `0.0.0.0/8`, `192.0.0.0/24`, TEST-NET/benchmark ranges (`192.0.2.0/24`,
+  `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`), `240.0.0.0/4`,
+  IPv6 ULA (`fc00::/7`), site-local (`fec0::/10`), Teredo (`2001:0000::/32`),
+  IPv4-mapped/compatible, 6to4, and NAT64 targets are rejected after DNS
+  resolution.
 - `GITHUB_TOKEN`/`GH_TOKEN` is sent **only** to `api.github.com`.
 - Response size is capped (~500 KB).
 - `TUIAI_FETCH_ALLOW_PRIVATE=1` disables the address check; treat it as a
@@ -107,6 +124,9 @@ web content, MCP/HTTP clients (authenticated but not trusted to be benign).
 ### 3.4 Secrets
 
 - `config.json` and the history DB are written `0600`; the config dir is `0700`.
+- Untrusted `.tuiai.toml` repo overlays are filtered through an explicit
+  allowlist (cannot override `base_url`, `api_key`, `kind`, `tools_enabled`,
+  `token`, `system_prompt`, or `system_instruction`).
 - API keys are masked by `tuiai config list|get`, `tuiai backend show`, and the
   TUI backend manager.
 - Tool read paths deny the config file; `mcp-audit.jsonl` stores only SHA-256
@@ -134,10 +154,12 @@ auto-approve on untrusted repositories.
 
 ### 3.7 HTTP daemon
 
-- Binds `127.0.0.1` only; every route except `/health` requires
-  `Authorization: Bearer <token>`.
-- The token is generated on first start, saved `0600`, and never printed to logs
-  (it is printed once to the console when auto-generated).
+- Binds `127.0.0.1` only; every route except `/health` and `/api/v1/health`
+  requires `Authorization: Bearer <token>` (compared in constant time via
+  `ct_eq`).
+- Auto-generated tokens use 64 hex chars of CSPRNG entropy (`new_secret()`),
+  saved `0600`, and retrieved via `tuiai config get token` (not echoed on
+  stdout when persisted).
 - `GET /mcp/approvals` exposes the audit log to authenticated clients.
 - **Residual risk:** no TLS. Do not expose the port directly; use an SSH tunnel
   or a TLS-terminating reverse proxy with its own auth if remote access is
@@ -158,8 +180,10 @@ auto-approve on untrusted repositories.
 
 ### 3.8 Update channel
 
-`tuiai update` downloads from GitHub Releases over HTTPS, verifies the asset
-against `sha256sums.txt`, and swaps atomically with a `.bak` rollback. A
+`tuiai update` and `./manage.sh install` download from GitHub Releases over
+HTTPS, enforce **fail-closed** exact-filename SHA-256 verification against
+`sha256sums.txt` (aborting if missing, unreachable, or unmatched), refuse
+unknown OS/architecture targets, and swap atomically with a `.bak` rollback. A
 compromised release (valid sums) is outside the model.
 
 The TUI also performs a non-blocking update check at startup: one HTTPS GET to

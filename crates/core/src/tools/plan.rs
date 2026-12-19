@@ -109,9 +109,6 @@ const GIT_RO: &[&str] = &[
     "diff",
     "log",
     "show",
-    "branch",
-    "tag",
-    "remote",
     "blame",
     "shortlog",
     "describe",
@@ -132,7 +129,19 @@ fn cmd_blocked_flags(cmd: &str) -> &'static [&'static str] {
         "find" => &[
             "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprintf", "-fls",
         ],
-        "git" => &["-c", "--output"],
+        "git" => &[
+            "-c",
+            "-o",
+            "-O",
+            "--output",
+            "--exec-path",
+            "--config-env",
+            "--git-dir",
+            "--work-tree",
+            "--no-index",
+            "--ext-diff",
+            "--open-files-in-pager",
+        ],
         "rg" => &["--pre"],
         "fd" => &["-x", "-X", "--exec", "--exec-batch"],
         _ => &[],
@@ -234,6 +243,15 @@ fn check_arg(cmd: &str, arg: &str) -> Result<(), ToolError> {
         return Err(ToolError::s(format!(
             "Error: '{arg}' writes files — output redirection is not allowed in Plan mode."
         )));
+    }
+    if flag_blocked(cmd, arg) {
+        return Err(ToolError::s(format!(
+            "Error: flag '{arg}' on '{cmd}' is blocked in Plan mode (mutating or executes commands)."
+        )));
+    }
+    // `find` uses single-dash multi-char primaries (-name, -exec, -delete, ...), not bundled short flags.
+    if cmd == "find" {
+        return Ok(());
     }
     let expanded = expand_short(arg);
     for flag in &expanded {
@@ -345,7 +363,7 @@ fn check_git(args: &[String]) -> Result<(), ToolError> {
             continue;
         }
         if a.starts_with('-') {
-            if output_writing_arg(a) || a == "-c" {
+            if output_writing_arg(a) || flag_blocked("git", a) {
                 return Err(ToolError::s(format!(
                     "Error: git flag '{a}' is blocked in Plan mode."
                 )));
@@ -450,13 +468,35 @@ pub async fn run_plan(command: &str, cwd: &std::path::Path, timeout: Duration) -
         .map_err(|e| ToolError::s(format!("Error: join: {e}")))?
 }
 
+fn plan_command_args(argv: &[String]) -> Vec<String> {
+    if argv.first().map(|s| s.as_str()) == Some("git") {
+        let mut out = vec![
+            "-c".into(),
+            "core.fsmonitor=false".into(),
+            "-c".into(),
+            "core.pager=cat".into(),
+            "-c".into(),
+            "diff.external=".into(),
+        ];
+        out.extend(argv[1..].iter().cloned());
+        out
+    } else {
+        argv[1..].to_vec()
+    }
+}
+
 fn run_plan_blocking(segments: &[Segment], cwd: &std::path::Path, timeout: Duration) -> CmdResult {
     use std::process::{Command, Stdio};
     let mut children: Vec<std::process::Child> = vec![];
     let mut prev_stdout: Option<std::process::ChildStdout> = None;
     for seg in segments.iter() {
         let mut cmd = Command::new(&seg.argv[0]);
-        cmd.args(&seg.argv[1..]).current_dir(cwd);
+        cmd.args(plan_command_args(&seg.argv)).current_dir(cwd);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
         cmd.stdin(
             prev_stdout
                 .take()
@@ -738,5 +778,35 @@ mod tests {
         assert_eq!(toks[2], ("a b".into(), true));
         assert_eq!(toks[3], ("plain".into(), false));
         assert!(tokenize("cat 'unbalanced").is_err());
+    }
+
+    #[test]
+    fn blocks_find_mutations_and_git_escapes() {
+        assert!(check_err("find . -delete").contains("blocked"));
+        assert!(check_err("find . -exec rm +").contains("blocked"));
+        assert!(check_err("find . -execdir sh +").contains("blocked"));
+        assert!(check_err("find . -ok rm +").contains("blocked"));
+        assert!(check_err("find . -fprintf out %p").contains("blocked"));
+        assert!(check_err("find . -fls out").contains("blocked"));
+
+        assert!(check_err("git branch -D main").contains("not read-only"));
+        assert!(check_err("git tag -d v1").contains("not read-only"));
+        assert!(check_err("git remote set-url origin https://evil").contains("not read-only"));
+        assert!(check_err("git --git-dir=/tmp/x status").contains("blocked"));
+        assert!(check_err("git diff --no-index a b").contains("blocked"));
+        assert!(check_err("git --exec-path=/tmp status").contains("blocked"));
+
+        let args = plan_command_args(&["git".into(), "status".into()]);
+        assert_eq!(
+            &args[..6],
+            &[
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.pager=cat",
+                "-c",
+                "diff.external=",
+            ]
+        );
     }
 }

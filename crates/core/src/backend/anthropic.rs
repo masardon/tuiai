@@ -249,7 +249,7 @@ async fn pump_anthropic(
                         .unwrap_or(0);
                 }
                 "content_block_start" => {
-                    let block = evt.get("delta").cloned().unwrap_or(Value::Null);
+                    let block = evt.get("content_block").cloned().unwrap_or(Value::Null);
                     let btype = block.get("type").and_then(|t| t.as_str()).unwrap_or("");
                     let index = evt.get("index").and_then(|i| i.as_u64()).unwrap_or(0) as usize;
                     if btype == "tool_use" {

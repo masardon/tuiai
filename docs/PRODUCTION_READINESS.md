@@ -1,8 +1,8 @@
 # Production Readiness
 
-**Version:** 2.0
+**Version:** 2.1
 **Status:** Active
-**Last updated:** 2026-11-06
+**Last updated:** 2026-12-19
 
 This document is the working plan for taking TuiAi from "powerful single-user tool"
 to "defensible production deployment". It records **verified** status against the
@@ -15,7 +15,8 @@ What is already production-grade today (checked against the tree at the time of
 writing):
 
 - **Backends:** native Ollama (`/api/chat`, NDJSON, `think`, `keep_alive`),
-  OpenAI-compatible, Anthropic, and native Gemini `v1beta` streaming.
+  Magnitude (OpenAI-compatible `/inference/v1`, `MagnitudeMgr`, `/model` TUI
+  manager), OpenAI-compatible, Anthropic, and native Gemini `v1beta` streaming.
 - **Agent runtime:** Plan/Build modes, tool-call loop with iteration cap,
   auto-compaction, retries/backoff, empty-stream guards, usage accounting.
 - **Security boundaries (single-user):** Plan-mode command allowlist
@@ -34,7 +35,7 @@ writing):
   aarch64, darwin x86_64/aarch64) and publishes `sha256sums.txt`;
   `manage.sh install` verifies checksums; `tuiai update` swaps atomically with
   `.bak` rollback.
-- **Verification:** `cargo fmt`, clippy `-D warnings`, and 128 tests run in CI.
+- **Verification:** `cargo fmt`, clippy `-D warnings`, and 192 tests run in CI.
 
 ## 2. Readiness gaps
 
@@ -177,8 +178,8 @@ source.
   rollback, and a short compliance checklist.
 
 ### 3.4 Nice-to-have docs (deferred)
-`docs/SKILL_DEVELOPMENT.md` and OpenAPI generation for `tuiai serve`. Neither
-blocks production use; schedule after Phases 1–3.
+`docs/SKILL_DEVELOPMENT.md`. OpenAPI generation (`crates/server/src/openapi.rs`,
+served at `/openapi.json` and `/api/v1/openapi.json`) is now shipped.
 
 ## 6. Deliberately deferred (product scope, not readiness)
 

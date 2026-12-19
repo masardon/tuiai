@@ -241,3 +241,56 @@ fn sessions_and_backup_work_on_fresh_db() {
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).contains("no usage logged yet"));
 }
+
+#[test]
+fn magnitude_preset_and_profile_work() {
+    let dir = fresh_dir("magnitude");
+    let out = run_cli(&dir, &["backend", "presets"]);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("magnitude"));
+
+    let out = run_cli(
+        &dir,
+        &[
+            "backend",
+            "add",
+            "mag",
+            "--kind",
+            "magnitude",
+            "--base-url",
+            "http://127.0.0.1:10100",
+            "--model",
+            "local-mag-model",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "add failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let cfg = load_cfg(&dir);
+    assert_eq!(cfg["backends"]["mag"]["kind"], "magnitude");
+    assert_eq!(
+        cfg["backends"]["mag"]["base_url"],
+        "http://127.0.0.1:10100/inference/v1"
+    );
+    assert_eq!(cfg["backends"]["magnitude"]["kind"], "magnitude");
+
+    // Remote Magnitude servers must use HTTPS (e.g. via Tailscale Serve / reverse proxy).
+    let out = run_cli(
+        &dir,
+        &[
+            "backend",
+            "add",
+            "mag-http",
+            "--kind",
+            "magnitude",
+            "--base-url",
+            "http://example.com:10100",
+            "--model",
+            "m",
+        ],
+    );
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("https"));
+}

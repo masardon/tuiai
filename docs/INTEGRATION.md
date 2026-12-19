@@ -2,9 +2,9 @@
 
 **Audience:** apps and agents that want to use TuiAi — either its AI backend
 (chat with tools) or its sandboxed toolset.
-**Last updated:** 2026-11-16.
+**Last updated:** 2026-12-19.
 
-TuiAi exposes three surfaces. Pick by what you need:
+TuiAi works with any configured backend — **Ollama**, **Magnitude** (local `/inference/v1`), **Gemini**, **OpenAI-compatible**, or **Anthropic** — and exposes three surfaces. Pick by what you need:
 
 | You want… | Surface | Start with |
 | :-- | :-- | :-- |

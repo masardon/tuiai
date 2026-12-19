@@ -86,6 +86,24 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ..
         } => draw_ollama_pull(f, f.area(), catalog, query, *selected),
         Popup::OllamaTags { tags, selected, .. } => draw_ollama_tags(f, f.area(), tags, *selected),
+        Popup::MagnitudeModels {
+            state,
+            selected,
+            delete_armed,
+        } => draw_magnitude_models(
+            f,
+            f.area(),
+            state,
+            *selected,
+            *delete_armed,
+            &app.model_label,
+        ),
+        Popup::MagnitudePull {
+            rec,
+            query,
+            selected,
+            ..
+        } => draw_magnitude_pull(f, f.area(), rec, query, *selected),
         Popup::SkillPreview { name, body, scroll } => {
             draw_skill_preview(f, f.area(), name, body, *scroll)
         }
@@ -716,6 +734,200 @@ fn draw_ollama_models(
     } else {
         Some(selected)
     });
+    let list = List::new(items).block(block).highlight_style(
+        Style::default()
+            .bg(Color::DarkGray)
+            .add_modifier(Modifier::BOLD),
+    );
+    f.render_stateful_widget(list, rect, &mut ls);
+}
+
+fn draw_magnitude_models(
+    f: &mut Frame,
+    area: Rect,
+    state: &std::sync::Arc<std::sync::Mutex<crate::app::MagnitudePanel>>,
+    selected: usize,
+    delete_armed: bool,
+    active_model: &str,
+) {
+    let rect = centered(area, 72, 60);
+    f.render_widget(Clear, rect);
+    let (running, models, pull, notice) = {
+        let p = state.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            p.running,
+            p.models.clone(),
+            p.pull.clone(),
+            p.notice.clone(),
+        )
+    };
+    let status = match running {
+        None => Span::styled(" checking…", Style::default().fg(Color::DarkGray)),
+        Some(true) => Span::styled(
+            " ● running",
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Some(false) => Span::styled(
+            " ○ stopped — s to start",
+            Style::default().fg(Color::DarkGray),
+        ),
+    };
+    let mut block = Block::default()
+        .borders(Borders::ALL)
+        .title(Span::styled(
+            " magnitude ",
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ))
+        .title(Line::from(status))
+        .border_style(Style::default().fg(Color::Yellow));
+    if let Some(p) = &pull {
+        block = block.title_bottom(Line::from(Span::styled(
+            format!(" {p}"),
+            Style::default().fg(Color::Cyan),
+        )));
+    }
+    if let Some(n) = &notice {
+        block = block.title_bottom(Line::from(Span::styled(
+            format!(" {n}"),
+            Style::default().fg(Color::Yellow),
+        )));
+    }
+    let hints = if delete_armed {
+        " press d again to delete · Esc cancel "
+    } else {
+        " Enter set · s start · x stop · l load · p pull · d delete · r refresh · Esc "
+    };
+    block = block.title_bottom(Span::styled(hints, Style::default().fg(Color::DarkGray)));
+    let items: Vec<ListItem> = if models.is_empty() {
+        vec![ListItem::new(Line::styled(
+            " no models — press p to pull one",
+            Style::default().fg(Color::DarkGray),
+        ))]
+    } else {
+        models
+            .iter()
+            .map(|m| {
+                let active = m == active_model;
+                let (mark, name_style) = if active {
+                    (
+                        "* ",
+                        Style::default()
+                            .fg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD),
+                    )
+                } else {
+                    ("  ", Style::default())
+                };
+                ListItem::new(Line::from(vec![
+                    Span::styled(
+                        mark,
+                        Style::default()
+                            .fg(Color::Green)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(m.clone(), name_style),
+                ]))
+            })
+            .collect()
+    };
+    let mut ls = ListState::default();
+    ls.select(if models.is_empty() {
+        None
+    } else {
+        Some(selected)
+    });
+    let list = List::new(items).block(block).highlight_style(
+        Style::default()
+            .bg(Color::DarkGray)
+            .add_modifier(Modifier::BOLD),
+    );
+    f.render_stateful_widget(list, rect, &mut ls);
+}
+
+fn draw_magnitude_pull(
+    f: &mut Frame,
+    area: Rect,
+    rec: &std::sync::Arc<std::sync::Mutex<crate::app::MagnitudeRecommendPanel>>,
+    query: &str,
+    selected: usize,
+) {
+    let rect = centered(area, 72, 60);
+    f.render_widget(Clear, rect);
+    let (items_all, loading, error) = {
+        let r = rec.lock().unwrap_or_else(|e| e.into_inner());
+        (r.items.clone(), r.loading, r.error.clone())
+    };
+    let filtered = crate::app::filter_recommended(&items_all, query);
+    let mut block = Block::default()
+        .borders(Borders::ALL)
+        .title(Span::styled(
+            " pull a magnitude model ",
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ))
+        .title(Line::from(vec![
+            Span::styled(" filter/id: ", Style::default().fg(Color::DarkGray)),
+            Span::styled(format!("{query}▏"), Style::default().fg(Color::Reset)),
+        ]))
+        .title_bottom(Line::from(Span::styled(
+            " Enter pull (or Hugging Face owner/repo[:QUANT]) · Esc back ",
+            Style::default().fg(Color::DarkGray),
+        )))
+        .border_style(Style::default().fg(Color::Yellow));
+    if !items_all.is_empty() && !filtered.is_empty() {
+        block = block.title_bottom(Line::from(Span::styled(
+            format!(" {} of {} recommended ", filtered.len(), items_all.len()),
+            Style::default().fg(Color::DarkGray),
+        )));
+    }
+    let items: Vec<ListItem> = if loading && items_all.is_empty() {
+        vec![ListItem::new(Line::styled(
+            " fetching recommendations…",
+            Style::default().fg(Color::DarkGray),
+        ))]
+    } else if let Some(e) = &error {
+        vec![
+            ListItem::new(Line::styled(
+                format!(" recommendations unavailable: {e}"),
+                Style::default().fg(Color::Yellow),
+            )),
+            ListItem::new(Line::styled(
+                " type a model ID or owner/repo[:QUANT] and press Enter to pull",
+                Style::default().fg(Color::DarkGray),
+            )),
+        ]
+    } else if filtered.is_empty() {
+        vec![ListItem::new(Line::styled(
+            if query.trim().is_empty() {
+                " no recommendations".to_string()
+            } else {
+                format!(" no matches — Enter pulls '{}' directly", query.trim())
+            },
+            Style::default().fg(Color::DarkGray),
+        ))]
+    } else {
+        filtered
+            .iter()
+            .map(|m| {
+                let mut spans = vec![Span::raw(m.id.clone())];
+                if !m.detail.is_empty() {
+                    spans.push(Span::styled(
+                        format!("  {}", m.detail),
+                        Style::default().fg(Color::DarkGray),
+                    ));
+                }
+                ListItem::new(Line::from(spans))
+            })
+            .collect()
+    };
+    let has_rows = !filtered.is_empty() && error.is_none();
+    let mut ls = ListState::default();
+    ls.select(if has_rows { Some(selected) } else { None });
     let list = List::new(items).block(block).highlight_style(
         Style::default()
             .bg(Color::DarkGray)

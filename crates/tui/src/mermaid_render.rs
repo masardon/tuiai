@@ -52,7 +52,8 @@ fn parse_node(tok: &str) -> (String, Option<(char, String)>) {
     for open in ['[', '(', '{'] {
         if let Some(start) = t.find(open) {
             let close = shape_close(open);
-            if let Some(rel_end) = t.rfind(close) {
+            if let Some(offset) = t[start + 1..].rfind(close) {
+                let rel_end = start + 1 + offset;
                 let id = t[..start].trim().to_string();
                 let label = t[start + 1..rel_end].trim().to_string();
                 if !id.is_empty() && !label.is_empty() {
@@ -481,5 +482,12 @@ A --> B{Gate}\nB -->|yes| C[Release]\nB -->|no| D[Fix]\nD --> B",
         let t = text(&lines);
         assert!(t.contains("yes"), "long-form label: {t}");
         assert!(!t.contains("-- yes -->"), "normalized: {t}");
+    }
+
+    #[test]
+    fn inverted_brackets_do_not_panic() {
+        let _ = parse_node("A) --> B(");
+        let _ = parse_node("A]x[");
+        let _ = render("flowchart TD\nA) --> B(");
     }
 }

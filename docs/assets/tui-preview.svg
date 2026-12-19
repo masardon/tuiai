@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" role="img" aria-labelledby="title desc">
   <title id="title">TuiAi terminal UI preview</title>
-  <desc id="desc">A dark terminal window showing TuiAi in plan mode: a user asks to graphify the repository, the assistant runs the graphify tool, shows an API surface heading and a Mermaid-style architecture graph, with an input bar below.</desc>
+  <desc id="desc">A dark terminal window showing TuiAi in plan mode with Ollama and Magnitude local backends: a user asks to graphify the repository, the assistant runs the graphify tool, shows an API surface heading and a Mermaid-style architecture graph, with an input bar below.</desc>
 
   <defs>
     <linearGradient id="window" x1="0" y1="0" x2="0" y2="1">
@@ -46,7 +46,7 @@
     <circle cx="72" cy="31" r="6" fill="#27c93f"/>
 
     <text x="96" y="36" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="700" fill="#e6edf3">TuiAi</text>
-    <text x="140" y="36" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" fill="#8b949e">· ollama:qwen2.5</text>
+    <text x="140" y="36" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" fill="#8b949e">· ollama · magnitude</text>
 
     <g>
       <rect x="812" y="16" width="116" height="28" rx="14" fill="#3fb950" fill-opacity="0.12" stroke="#3fb950" stroke-opacity="0.55"/>

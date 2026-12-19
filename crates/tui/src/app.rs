@@ -46,6 +46,17 @@ pub enum Popup {
         tags: std::sync::Arc<std::sync::Mutex<TagPanel>>,
         selected: usize,
     },
+    MagnitudeModels {
+        state: std::sync::Arc<std::sync::Mutex<MagnitudePanel>>,
+        selected: usize,
+        delete_armed: bool,
+    },
+    MagnitudePull {
+        state: std::sync::Arc<std::sync::Mutex<MagnitudePanel>>,
+        rec: std::sync::Arc<std::sync::Mutex<MagnitudeRecommendPanel>>,
+        query: String,
+        selected: usize,
+    },
     Skills {
         items: Vec<SkillRow>,
         selected: usize,
@@ -125,6 +136,63 @@ pub struct TagPanel {
     pub tags: Vec<tuiai_core::backend::ollama::LibraryTag>,
     pub loading: bool,
     pub error: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct MagnitudePanel {
+    pub base_url: String,
+    pub api_key: String,
+    pub running: Option<bool>,
+    pub models: Vec<String>,
+    pub pull: Option<String>,
+    pub notice: Option<String>,
+    pub last_refresh: Option<std::time::Instant>,
+}
+
+impl Default for MagnitudePanel {
+    fn default() -> Self {
+        Self {
+            base_url: tuiai_core::backend::magnitude::DEFAULT_BASE_URL.into(),
+            api_key: String::new(),
+            running: None,
+            models: Vec::new(),
+            pull: None,
+            notice: None,
+            last_refresh: None,
+        }
+    }
+}
+
+fn magnitude_mgr(
+    state: &std::sync::Arc<std::sync::Mutex<MagnitudePanel>>,
+) -> tuiai_core::backend::magnitude::MagnitudeMgr {
+    let (base, key) = {
+        let p = state.lock().unwrap_or_else(|e| e.into_inner());
+        (p.base_url.clone(), p.api_key.clone())
+    };
+    tuiai_core::backend::magnitude::MagnitudeMgr::new(base, key)
+}
+
+#[derive(Debug, Default)]
+pub struct MagnitudeRecommendPanel {
+    pub items: Vec<tuiai_core::backend::magnitude::RecommendedModel>,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
+pub fn filter_recommended<'a>(
+    items: &'a [tuiai_core::backend::magnitude::RecommendedModel],
+    query: &str,
+) -> Vec<&'a tuiai_core::backend::magnitude::RecommendedModel> {
+    let q = query.trim().to_ascii_lowercase();
+    items
+        .iter()
+        .filter(|m| {
+            q.is_empty()
+                || m.id.to_ascii_lowercase().contains(&q)
+                || m.detail.to_ascii_lowercase().contains(&q)
+        })
+        .collect()
 }
 
 pub fn pull_name(model: &str, tag: &str) -> String {
@@ -386,6 +454,8 @@ pub struct App {
     pub ollama: std::sync::Arc<std::sync::Mutex<OllamaPanel>>,
     pub catalog: std::sync::Arc<std::sync::Mutex<CatalogPanel>>,
     pub tag_panel: std::sync::Arc<std::sync::Mutex<TagPanel>>,
+    pub magnitude: std::sync::Arc<std::sync::Mutex<MagnitudePanel>>,
+    pub magnitude_rec: std::sync::Arc<std::sync::Mutex<MagnitudeRecommendPanel>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -457,6 +527,10 @@ impl App {
             ollama: std::sync::Arc::new(std::sync::Mutex::new(OllamaPanel::default())),
             catalog: std::sync::Arc::new(std::sync::Mutex::new(CatalogPanel::default())),
             tag_panel: std::sync::Arc::new(std::sync::Mutex::new(TagPanel::default())),
+            magnitude: std::sync::Arc::new(std::sync::Mutex::new(MagnitudePanel::default())),
+            magnitude_rec: std::sync::Arc::new(std::sync::Mutex::new(
+                MagnitudeRecommendPanel::default(),
+            )),
         };
         app.push_system("TuiAi — /help for commands · Ctrl+T toggles Build/Plan · Ctrl+C cancels a turn (twice to quit)");
         app
@@ -550,26 +624,62 @@ impl App {
     }
 
     pub async fn open_models(&mut self) {
-        let ollama_base = {
-            let g = self.agent.lock().await;
+        enum Manager {
+            Ollama(String),
+            Magnitude(String, String),
+            Generic,
+        }
+        let target = {
+            let Ok(g) = self.agent.try_lock() else {
+                self.push_system("[busy — cancel running turn first with Ctrl+C]");
+                return;
+            };
             match &g.provider {
-                tuiai_core::backend::Provider::Ollama(o) => Some(o.base_url.clone()),
-                _ => None,
+                tuiai_core::backend::Provider::Ollama(o) => Manager::Ollama(o.base_url.clone()),
+                tuiai_core::backend::Provider::Magnitude(m) => {
+                    Manager::Magnitude(m.base_url.clone(), m.api_key.clone())
+                }
+                _ => Manager::Generic,
             }
         };
-        if let Some(base_url) = ollama_base {
-            let state = self.ollama.clone();
-            if let Ok(mut p) = state.lock() {
-                p.base_url = base_url;
-                p.notice = None;
+        match target {
+            Manager::Ollama(base_url) => {
+                let state = self.ollama.clone();
+                if let Ok(mut p) = state.lock() {
+                    if p.base_url != base_url {
+                        p.models.clear();
+                    }
+                    p.base_url = base_url;
+                    p.notice = None;
+                }
+                Self::spawn_ollama_refresh(&state);
+                self.popup = Popup::OllamaModels {
+                    state,
+                    selected: 0,
+                    delete_armed: false,
+                };
+                return;
             }
-            Self::spawn_ollama_refresh(&state);
-            self.popup = Popup::OllamaModels {
-                state,
-                selected: 0,
-                delete_armed: false,
-            };
-            return;
+            Manager::Magnitude(base_url, api_key) => {
+                let state = self.magnitude.clone();
+                {
+                    let mut p = state.lock().unwrap_or_else(|e| e.into_inner());
+                    if p.base_url != base_url || p.api_key != api_key {
+                        p.models.clear();
+                    }
+                    p.base_url = base_url;
+                    p.api_key = api_key;
+                    p.notice = None;
+                }
+                Self::spawn_magnitude_refresh(&state);
+                self.popup = Popup::MagnitudeModels {
+                    state,
+                    selected: 0,
+                    delete_armed: false,
+                };
+                return;
+            }
+            Manager::Generic => {}
         }
         let models = self.agent.lock().await.provider.list_models().await;
         if models.is_empty() {
@@ -580,6 +690,150 @@ impl App {
                 selected: 0,
             };
         }
+    }
+
+    pub fn spawn_magnitude_refresh(state: &std::sync::Arc<std::sync::Mutex<MagnitudePanel>>) {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mgr = magnitude_mgr(&state);
+            let running = mgr.status().await;
+            let models = if running { mgr.list().await } else { vec![] };
+            let mut p = state.lock().unwrap_or_else(|e| e.into_inner());
+            p.running = Some(running);
+            p.models = models;
+            p.last_refresh = Some(std::time::Instant::now());
+        });
+    }
+
+    pub fn open_magnitude_pull(&mut self) {
+        let rec = self.magnitude_rec.clone();
+        let need_load = {
+            let r = rec.lock().unwrap_or_else(|e| e.into_inner());
+            r.items.is_empty() && !r.loading
+        };
+        if need_load {
+            Self::spawn_magnitude_recommend(&self.magnitude, &rec);
+        }
+        self.popup = Popup::MagnitudePull {
+            state: self.magnitude.clone(),
+            rec,
+            query: String::new(),
+            selected: 0,
+        };
+    }
+
+    fn spawn_magnitude_recommend(
+        state: &std::sync::Arc<std::sync::Mutex<MagnitudePanel>>,
+        rec: &std::sync::Arc<std::sync::Mutex<MagnitudeRecommendPanel>>,
+    ) {
+        let state = state.clone();
+        let rec = rec.clone();
+        {
+            let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
+            r.loading = true;
+            r.error = None;
+        }
+        tokio::spawn(async move {
+            let mgr = magnitude_mgr(&state);
+            let res = mgr.recommend(10).await;
+            let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
+            r.loading = false;
+            match res {
+                Ok(items) => r.items = items,
+                Err(e) => r.error = Some(e),
+            }
+        });
+    }
+
+    pub fn spawn_magnitude_toggle(
+        state: &std::sync::Arc<std::sync::Mutex<MagnitudePanel>>,
+        start: bool,
+    ) {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mgr = magnitude_mgr(&state);
+            let res = if start {
+                mgr.start().await
+            } else {
+                mgr.stop().await
+            };
+            {
+                let mut p = state.lock().unwrap_or_else(|e| e.into_inner());
+                p.notice = Some(res.unwrap_or_else(|e| e));
+            }
+            Self::spawn_magnitude_refresh(&state);
+        });
+    }
+
+    pub fn spawn_magnitude_load(
+        state: &std::sync::Arc<std::sync::Mutex<MagnitudePanel>>,
+        model: String,
+    ) {
+        let state = state.clone();
+        {
+            let mut p = state.lock().unwrap_or_else(|e| e.into_inner());
+            p.notice = Some(format!("loading {model}…"));
+        }
+        tokio::spawn(async move {
+            let mgr = magnitude_mgr(&state);
+            let res = mgr.load(&model).await;
+            let mut p = state.lock().unwrap_or_else(|e| e.into_inner());
+            p.notice = Some(match res {
+                Ok(_) => format!("loaded {model}"),
+                Err(e) => format!("load {model} failed: {e}"),
+            });
+        });
+    }
+
+    pub fn spawn_magnitude_delete(
+        state: &std::sync::Arc<std::sync::Mutex<MagnitudePanel>>,
+        model: String,
+    ) {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mgr = magnitude_mgr(&state);
+            let res = mgr.delete(&model).await;
+            {
+                let mut p = state.lock().unwrap_or_else(|e| e.into_inner());
+                p.notice = Some(match res {
+                    Ok(_) => format!("deleted {model}"),
+                    Err(e) => format!("delete {model} failed: {e}"),
+                });
+            }
+            Self::spawn_magnitude_refresh(&state);
+        });
+    }
+
+    pub fn spawn_magnitude_pull(
+        state: &std::sync::Arc<std::sync::Mutex<MagnitudePanel>>,
+        model: String,
+    ) {
+        let state = state.clone();
+        {
+            let mut p = state.lock().unwrap_or_else(|e| e.into_inner());
+            p.pull = Some(format!("pulling {model}…"));
+            p.notice = None;
+        }
+        tokio::spawn(async move {
+            let mgr = magnitude_mgr(&state);
+            let progress_state = state.clone();
+            let model_label = model.clone();
+            let res = mgr
+                .pull(&model, move |msg| {
+                    let mut p = progress_state.lock().unwrap_or_else(|e| e.into_inner());
+                    p.pull = Some(format!("pull {model_label}: {msg}"));
+                })
+                .await;
+            {
+                let mut p = state.lock().unwrap_or_else(|e| e.into_inner());
+                p.pull = None;
+                p.notice = Some(match res {
+                    Ok(_) => format!("pulled {model}"),
+                    Err(e) => format!("pull {model} failed: {e}"),
+                });
+            }
+            Self::spawn_magnitude_refresh(&state);
+        });
     }
 
     pub fn spawn_ollama_refresh(state: &std::sync::Arc<std::sync::Mutex<OllamaPanel>>) {
@@ -923,6 +1177,14 @@ impl App {
         let parts: Vec<&str> = input.trim().splitn(2, ' ').collect();
         let cmd = parts[0];
         let rest = parts.get(1).copied().unwrap_or("");
+        let needs_agent = !matches!(
+            cmd,
+            "/help" | "/clear" | "/exit" | "/quit" | "/copy" | "/queue"
+        );
+        if needs_agent && self.agent.try_lock().is_err() {
+            self.push_system("[busy — cancel running turn first with Ctrl+C]");
+            return;
+        }
         match cmd {
             "/help" => self.popup = Popup::Help { selected: 0 },
             "/new" => {

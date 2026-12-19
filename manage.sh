@@ -99,9 +99,9 @@ install_release_into() {
   case "${OS}-${ARCH}" in
     Linux-aarch64)
       if [[ "${PREFIX:-}" == *"com.termux"* ]]; then ASSET="tuiai-aarch64-linux-android"; else ASSET="tuiai-aarch64-unknown-linux-musl"; fi ;;
-    Linux-x86_64|Linux-*) ASSET="tuiai-x86_64-unknown-linux-musl" ;;
+    Linux-x86_64) ASSET="tuiai-x86_64-unknown-linux-musl" ;;
     Darwin-arm64) ASSET="tuiai-aarch64-apple-darwin" ;;
-    Darwin-*) ASSET="tuiai-x86_64-apple-darwin" ;;
+    Darwin-x86_64) ASSET="tuiai-x86_64-apple-darwin" ;;
     *) die "unsupported platform ${OS}-${ARCH}" ;;
   esac
   mkdir -p "${bin_dir}"
@@ -127,22 +127,20 @@ install_release_into() {
   trap 'rm -f "${TMP}" "${TMP}.sums"' EXIT
   curl -fSL "${ASSET_URL}" -o "${TMP}"
   local SUM_URL
-  SUM_URL=$(printf '%s\n' "${DL}" | grep 'sha256sums.txt' || true)
-  if [ -n "${SUM_URL}" ]; then
-    curl -fsSL "${SUM_URL}" -o "${TMP}.sums" || true
-    local WANT GOT
-    WANT=$(grep "${ASSET}" "${TMP}.sums" 2>/dev/null | awk '{print $1}' || true)
-    if [ -n "${WANT}" ]; then
-      case "${OS}" in
-        Darwin) GOT=$(shasum -a 256 "${TMP}" | awk '{print $1}') ;;
-        *) GOT=$(sha256sum "${TMP}" | awk '{print $1}') ;;
-      esac
-      if [ "${WANT}" != "${GOT}" ]; then
-        die "checksum mismatch! want ${WANT} got ${GOT} — aborting"
-      fi
-      say "      checksum ok"
-    fi
+  SUM_URL=$(printf '%s\n' "${DL}" | grep '/sha256sums\.txt$' || true)
+  [ -n "${SUM_URL}" ] || die "release is missing sha256sums.txt — refusing unverified install"
+  curl -fsSL "${SUM_URL}" -o "${TMP}.sums" || die "failed to download sha256sums.txt — refusing unverified install"
+  local WANT GOT
+  WANT=$(awk -v a="${ASSET}" '{f=$2; sub(/^\*/, "", f); if (f == a) print $1}' "${TMP}.sums")
+  [ -n "${WANT}" ] || die "sha256sums.txt has no exact entry for '${ASSET}' — refusing unverified install"
+  case "${OS}" in
+    Darwin) GOT=$(shasum -a 256 "${TMP}" | awk '{print $1}') ;;
+    *) GOT=$(sha256sum "${TMP}" | awk '{print $1}') ;;
+  esac
+  if [ "${WANT}" != "${GOT}" ]; then
+    die "checksum mismatch! want ${WANT} got ${GOT} — aborting"
   fi
+  say "      checksum ok"
   local bin_path="${bin_dir}/tuiai"
   backup_existing "${bin_path}"
   chmod +x "${TMP}"

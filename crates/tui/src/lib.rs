@@ -15,8 +15,28 @@ use app::{App, Popup, HELP_ITEMS};
 use tuiai_core::config::Config;
 use tuiai_core::protocol::{AgentEvent, Level};
 
+fn restore_terminal_best_effort() {
+    use std::io::Write;
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        crossterm::event::DisableMouseCapture,
+        crossterm::event::DisableBracketedPaste,
+        crossterm::terminal::LeaveAlternateScreen,
+        crossterm::cursor::Show
+    );
+    let mut out = std::io::stdout();
+    let _ = out.write_all(RESTORE_TITLE);
+    let _ = out.flush();
+    let _ = crossterm::terminal::disable_raw_mode();
+}
+
 pub async fn run(cfg: Config) -> std::io::Result<()> {
     let mut terminal = setup()?;
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        restore_terminal_best_effort();
+        prev_hook(info);
+    }));
     let res = event_loop(&mut terminal, cfg).await;
     restore(terminal)?;
     res
@@ -99,6 +119,14 @@ async fn event_loop(
                     if due {
                         App::spawn_ollama_refresh(state);
                     }
+                } else if let crate::app::Popup::MagnitudeModels { state, .. } = &app.popup {
+                    let due = {
+                        let p = state.lock().unwrap_or_else(|e| e.into_inner());
+                        p.last_refresh.is_none_or(|t| t.elapsed().as_secs() >= 5)
+                    };
+                    if due {
+                        App::spawn_magnitude_refresh(state);
+                    }
                 }
             }
             Some(Ok(ev)) = events.next() => {
@@ -119,20 +147,34 @@ async fn event_loop(
                             Popup::OllamaPull { query, .. } => {
                                 query.push_str(&normalized.split_whitespace().collect::<String>())
                             }
-                            Popup::OllamaModels { .. } | Popup::OllamaTags { .. } => {}
+                            Popup::MagnitudePull { query, .. } => {
+                                query.push_str(&normalized.split_whitespace().collect::<String>())
+                            }
+                            Popup::OllamaModels { .. }
+                            | Popup::OllamaTags { .. }
+                            | Popup::MagnitudeModels { .. } => {}
                             _ => app.input.insert_str(&normalized),
                         }
                     }
                     _ => {}
                 }
             }
-            Some(event) = async {
+            event = async {
                 match app.ev_rx.as_mut() {
                     Some(rx) => rx.recv().await,
                     None => std::future::pending().await,
                 }
             } => {
-                handle_agent_event(&mut app, event).await;
+                match event {
+                    Some(ev) => handle_agent_event(&mut app, ev).await,
+                    None => {
+                        app.ev_rx = None;
+                        app.confirm_tx = None;
+                        app.turn_active = false;
+                        app.turn_started = None;
+                        app.push_notice(Level::Error, "turn ended unexpectedly");
+                    }
+                }
             }
             Some(msg) = notify_rx.recv() => {
                 app.push_notice(Level::Info, &msg);
@@ -142,7 +184,9 @@ async fn event_loop(
             break;
         }
     }
-    let _ = app.agent.lock().await.cfg.save();
+    if let Ok(g) = app.agent.try_lock() {
+        let _ = g.cfg.save();
+    }
     Ok(())
 }
 
@@ -332,6 +376,127 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                         } else {
                             *delete_armed = true;
                         }
+                    }
+                }
+                _ => {}
+            }
+            return false;
+        }
+        Popup::MagnitudeModels {
+            state,
+            selected,
+            delete_armed,
+        } => {
+            let models = state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .models
+                .clone();
+            let len = models.len();
+            match key.code {
+                KeyCode::Esc => app.popup = Popup::None,
+                KeyCode::Up => {
+                    *selected = selected.saturating_sub(1);
+                    *delete_armed = false;
+                }
+                KeyCode::Down => {
+                    *selected = (*selected + 1).min(len.saturating_sub(1));
+                    *delete_armed = false;
+                }
+                KeyCode::Enter => {
+                    if let Some(name) = models.get(*selected).cloned() {
+                        let changed = {
+                            let mut g = app.agent.lock().await;
+                            match g.set_model(&name) {
+                                Ok(()) => {
+                                    app.window = g.provider.window(&g.cfg);
+                                    let _ = g.cfg.save();
+                                    true
+                                }
+                                Err(_) => false,
+                            }
+                        };
+                        if changed {
+                            app.push_system(&format!("[model → {name}]"));
+                        }
+                    }
+                    app.popup = Popup::None;
+                }
+                KeyCode::Char('s') | KeyCode::Char('S') => {
+                    App::spawn_magnitude_toggle(state, true);
+                }
+                KeyCode::Char('x') | KeyCode::Char('X') => {
+                    App::spawn_magnitude_toggle(state, false);
+                }
+                KeyCode::Char('l') | KeyCode::Char('L') => {
+                    if let Some(name) = models.get(*selected).cloned() {
+                        App::spawn_magnitude_load(state, name);
+                    }
+                }
+                KeyCode::Char('p') | KeyCode::Char('P') => app.open_magnitude_pull(),
+                KeyCode::Char('r') | KeyCode::Char('R') => App::spawn_magnitude_refresh(state),
+                KeyCode::Char('d') | KeyCode::Char('D') => {
+                    if let Some(name) = models.get(*selected).cloned() {
+                        if *delete_armed {
+                            *delete_armed = false;
+                            if name == app.model_label {
+                                let mut p = state.lock().unwrap_or_else(|e| e.into_inner());
+                                p.notice =
+                                    Some(format!("{name} is the active model — switch first"));
+                            } else {
+                                App::spawn_magnitude_delete(state, name);
+                            }
+                        } else {
+                            *delete_armed = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return false;
+        }
+        Popup::MagnitudePull {
+            state,
+            rec,
+            query,
+            selected,
+        } => {
+            let items = rec.lock().unwrap_or_else(|e| e.into_inner()).items.clone();
+            let filtered = crate::app::filter_recommended(&items, query);
+            let len = filtered.len();
+            match key.code {
+                KeyCode::Esc => app.open_models().await,
+                KeyCode::Up => *selected = selected.saturating_sub(1),
+                KeyCode::Down => *selected = (*selected + 1).min(len.saturating_sub(1)),
+                KeyCode::Backspace => {
+                    query.pop();
+                    *selected = 0;
+                }
+                KeyCode::Char(c)
+                    if !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    query.push(c);
+                    *selected = 0;
+                }
+                KeyCode::Enter => {
+                    let target = filtered.get(*selected).map(|m| m.id.clone()).or_else(|| {
+                        let q = query.trim();
+                        if q.is_empty() {
+                            None
+                        } else {
+                            Some(q.to_string())
+                        }
+                    });
+                    if let Some(model) = target {
+                        let st = state.clone();
+                        App::spawn_magnitude_pull(&st, model);
+                        app.popup = Popup::MagnitudeModels {
+                            state: st,
+                            selected: 0,
+                            delete_armed: false,
+                        };
                     }
                 }
                 _ => {}
@@ -676,12 +841,18 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         match key.code {
             KeyCode::Char('t') | KeyCode::Char('T') => {
-                let on = {
-                    let mut g = app.agent.lock().await;
-                    g.build_mode = !g.build_mode;
-                    g.build_mode
+                let on = match app.agent.try_lock() {
+                    Ok(mut g) => {
+                        g.build_mode = !g.build_mode;
+                        Some(g.build_mode)
+                    }
+                    Err(_) => None,
                 };
-                app.push_system(if on { "[BUILD mode]" } else { "[PLAN mode]" });
+                match on {
+                    Some(true) => app.push_system("[BUILD mode]"),
+                    Some(false) => app.push_system("[PLAN mode]"),
+                    None => app.push_system("[busy — cancel running turn first with Ctrl+C]"),
+                }
             }
             KeyCode::Char('j') | KeyCode::Char('J') => app.input.insert_char('\n'),
             KeyCode::Char('w') | KeyCode::Char('W') => app.input.delete_word_back(),
@@ -766,7 +937,9 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
         }
         KeyCode::F(2) => {
             app.sidebar = !app.sidebar;
-            app.agent.lock().await.cfg.sidebar = app.sidebar;
+            if let Ok(mut g) = app.agent.try_lock() {
+                g.cfg.sidebar = app.sidebar;
+            }
         }
         KeyCode::PageUp => app.page_up(20),
         KeyCode::PageDown => app.page_down(20),

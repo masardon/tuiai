@@ -1,6 +1,6 @@
 # TuiAi
 
-A single-binary AI pair-programmer for your terminal — Rust, ratatui TUI, zero runtime dependencies. Talks to **Ollama** (natively), any **OpenAI-compatible** endpoint, or **Anthropic**. Works on Linux, macOS, and **Termux (Android)**.
+A single-binary AI pair-programmer for your terminal — Rust, ratatui TUI, zero runtime dependencies. Talks to **Ollama** (natively), **Magnitude** (local GPU/RAM/SSD streaming), **Gemini** (native `v1beta`), any **OpenAI-compatible** endpoint, or **Anthropic**. Works on Linux, macOS, and **Termux (Android)**.
 
 <p align="center">
   <img src="docs/assets/tui-preview.png" alt="TuiAi TUI preview: plan mode with streaming chat, a completed graphify tool step, and a Mermaid-style architecture graph" width="900">
@@ -47,7 +47,7 @@ tuiai ollama pull qwen2.5:3b
 tuiai config set backends.ollama.model qwen2.5:3b
 ```
 
-Using a cloud provider instead? See [Backends](#backends).
+Using **Magnitude** instead? TuiAi includes a built-in `magnitude` profile (`tuiai magnitude start`, `tuiai magnitude pull <MODEL_ID>`, `tuiai backend use magnitude`). Using a cloud provider? See [Backends](#backends).
 
 ### 3. Launch the TUI in your project
 
@@ -282,6 +282,32 @@ In the TUI, **`/model` becomes an Ollama manager** while the active backend is O
 
 Ollama itself only exposes *installed* models via `/api/tags` and has no complete "all models" API, so the picker reads the public library page as a catalog.
 
+### Magnitude (local GPU / RAM / SSD streaming)
+
+TuiAi also ships with a built-in `magnitude` backend profile (`http://127.0.0.1:10100/inference/v1`) talking to Magnitude's OpenAI-compatible API:
+
+```bash
+tuiai magnitude start              # launches `magnitude serve` in the background
+tuiai magnitude status             # running state, model count, endpoint
+tuiai magnitude hardware           # inspect GPU / Vulkan / CUDA / Metal detection
+tuiai magnitude recommend          # models suited to this machine
+tuiai magnitude pull <MODEL_ID>    # download a model (or HF owner/repo[:QUANT])
+tuiai magnitude list               # exact model IDs from /inference/v1/models
+tuiai magnitude load <MODEL_ID>    # load into memory (unload / rm also available)
+
+tuiai backend use magnitude
+tuiai config set backends.magnitude.model <MODEL_ID>
+```
+
+In the TUI, **`/model` becomes a Magnitude manager** while the active backend is Magnitude: `Enter` set · `s` start · `x` stop · `l` load · `p` recommend/pull · `d` delete twice (refuses active model) · `r` refresh · `Esc` close.
+
+Magnitude's built-in server speaks plain HTTP only, so the localhost default uses `http://127.0.0.1:10100/inference/v1`. For remote Magnitude servers, place an HTTPS reverse proxy (e.g., Tailscale Serve) in front of Magnitude and add it with `https://`:
+
+```bash
+tuiai backend add mag-remote --kind magnitude \
+  --base-url https://mag.example.ts.net --model <MODEL_ID> --api-key <KEY>
+```
+
 Add a provider from a curated preset:
 
 ```bash
@@ -338,7 +364,10 @@ tuiai import --from /path/to/dir   # config + skills + full history DB
 - **BUILD mode** (`Ctrl+T` or `/build`): writes allowed, cwd-sandboxed (`write_file`/`edit_file` — including **dangling-symlink escape protection**), batch confirmation with **full argument preview, default No**. Read-only tools run automatically.
 - **Parallel tools**: safe (read-only) calls in one batch execute concurrently, bounded by `parallel_tools` (default 6); mutating calls always run sequentially after approval.
 - **Subagents**: the `spawn_agent` tool runs a read-only child agent on a prompt and returns its final report; several spawns in one batch fan out in parallel. Children cannot write, run build-mode shells, nest, or exceed 4 concurrent; they share the cancel flag and appear in `/sessions` tagged `subagent-*`.
-- `fetch_url` blocks private/link-local/CGNAT addresses **on every redirect hop** (SSRF guard; `TUIAI_FETCH_ALLOW_PRIVATE=1` overrides). Secrets paths (`.ssh/`, `.env`, `id_rsa`, the config itself) are unreadable by tools in any mode.
+- `fetch_url` blocks private/link-local/CGNAT/IPv6 ULA (`fc00::/7`) and special reserved ranges **on every redirect hop** (SSRF guard; `TUIAI_FETCH_ALLOW_PRIVATE=1` overrides). Secrets paths (`.ssh/`, `.env`, `id_rsa`, the config itself) are blocked by `read_file`, `search_files`, and Plan-mode readers.
+- `.tuiai.toml` project configs are filtered through an explicit allowlist (cannot override `base_url`, `api_key`, `tools_enabled`, `token`, `system_prompt`, or `system_instruction`).
+- Non-interactive `tuiai run` (piped stdin or `--json`) requires explicit `-y` / `--yes` to approve write/command tool batches.
+- `tuiai update` and `./manage.sh install` use fail-closed exact SHA-256 verification against `sha256sums.txt`.
 - Hard iteration cap + identical-batch repeat stop + 3-consecutive-failure stop — the loop cannot run away.
 - Panics append to `crash.log` in the config dir (override with `TUIAI_CRASH_LOG`) instead of vanishing with the terminal.
 - Terminal-safe rendering: fetched web content cannot inject ANSI/OSC escapes (the TUI renders text as cells).
@@ -457,7 +486,7 @@ Uninstall with `./manage.sh uninstall`; add `--purge` to also delete config, his
 ## Development
 
 ```bash
-cargo test --workspace     # 163 tests: providers (mock SSE incl. Gemini), agent loop (incl. todo_write), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
+cargo test --workspace     # 192 tests: providers (mock SSE incl. Gemini, Anthropic, Magnitude), agent loop (incl. todo_write, Declined, Length), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
