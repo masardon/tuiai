@@ -338,8 +338,10 @@ async fn magnitude_streams_text_and_tool_calls_over_openai_compat() {
         "data: [DONE]",
     ]);
     let base = mock_server(vec![sse_response(&body)]).await;
-    let mut cfg = tuiai_core::config::Config::default();
-    cfg.backend = "magnitude".into();
+    let mut cfg = tuiai_core::config::Config {
+        backend: "magnitude".into(),
+        ..Default::default()
+    };
     cfg.upsert_backend(
         "magnitude",
         tuiai_core::config::BackendProfile {
