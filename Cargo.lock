@@ -1984,7 +1984,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "tuiai"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "clap",
@@ -2003,7 +2003,7 @@ dependencies = [
 
 [[package]]
 name = "tuiai-client"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "async-stream",
  "futures",
@@ -2016,7 +2016,7 @@ dependencies = [
 
 [[package]]
 name = "tuiai-core"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "futures",
@@ -2035,7 +2035,7 @@ dependencies = [
 
 [[package]]
 name = "tuiai-server"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "async-stream",
  "axum",
@@ -2049,7 +2049,7 @@ dependencies = [
 
 [[package]]
 name = "tuiai-tui"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "crossterm",
  "futures",
