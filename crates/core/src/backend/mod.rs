@@ -1,6 +1,7 @@
 pub mod anthropic;
 pub mod catalog;
 pub mod gemini;
+pub mod magnitude;
 pub mod ollama;
 pub mod openai;
 pub mod sse;
@@ -185,6 +186,7 @@ pub enum Provider {
     Ollama(ollama::Ollama),
     Anthropic(anthropic::Anthropic),
     Gemini(gemini::GeminiProvider),
+    Magnitude(openai::OpenAi),
 }
 
 impl Provider {
@@ -250,12 +252,30 @@ impl Provider {
                 cfg.max_tokens,
                 cfg.temperature,
             )),
+            ProfileKind::Magnitude => Provider::Magnitude(openai::OpenAi {
+                profile: name.to_string(),
+                base_url: crate::config::normalize_base_url(
+                    ProfileKind::Magnitude,
+                    &prof.base_url,
+                ),
+                model: prof.model.clone(),
+                api_key: prof.api_key.clone(),
+                reasoning_effort: prof.reasoning_effort.clone(),
+                max_tokens: prof.max_tokens,
+                client,
+                cfg_retries: cfg.retries,
+                cfg_retry_delay_ms: cfg.retry_delay_ms,
+                idle_timeout: cfg.stream_idle_timeout,
+                stream: cfg.stream,
+                temperature: cfg.temperature,
+                global_max_tokens: cfg.max_tokens,
+            }),
         }
     }
 
     pub async fn chat_stream(&self, req: ChatRequest) -> Result<EventRx, BError> {
         match self {
-            Provider::OpenAi(p) => p.chat_stream(req).await,
+            Provider::OpenAi(p) | Provider::Magnitude(p) => p.chat_stream(req).await,
             Provider::Ollama(p) => p.chat_stream(req).await,
             Provider::Anthropic(p) => p.chat_stream(req).await,
             Provider::Gemini(p) => p.chat_stream(req).await,
@@ -264,7 +284,7 @@ impl Provider {
 
     pub async fn chat_once(&self, req: ChatRequest) -> Result<String, BError> {
         match self {
-            Provider::OpenAi(p) => p.chat_once(req).await,
+            Provider::OpenAi(p) | Provider::Magnitude(p) => p.chat_once(req).await,
             Provider::Ollama(p) => p.chat_once(req).await,
             Provider::Anthropic(p) => p.chat_once(req).await,
             Provider::Gemini(p) => p.chat_once(req).await,
@@ -273,7 +293,7 @@ impl Provider {
 
     pub async fn list_models(&self) -> Vec<String> {
         match self {
-            Provider::OpenAi(p) => p.list_models().await,
+            Provider::OpenAi(p) | Provider::Magnitude(p) => p.list_models().await,
             Provider::Ollama(p) => p.list_models().await,
             Provider::Anthropic(p) => p.list_models().await,
             Provider::Gemini(p) => p.list_models().await,
@@ -282,7 +302,7 @@ impl Provider {
 
     pub fn model(&self) -> String {
         match self {
-            Provider::OpenAi(p) => p.model.clone(),
+            Provider::OpenAi(p) | Provider::Magnitude(p) => p.model.clone(),
             Provider::Ollama(p) => p.model.clone(),
             Provider::Anthropic(p) => p.model.clone(),
             Provider::Gemini(p) => p.model(),
@@ -291,7 +311,7 @@ impl Provider {
 
     pub fn profile_name(&self) -> String {
         match self {
-            Provider::OpenAi(p) => p.profile.clone(),
+            Provider::OpenAi(p) | Provider::Magnitude(p) => p.profile.clone(),
             Provider::Ollama(p) => p.profile.clone(),
             Provider::Anthropic(p) => p.profile.clone(),
             Provider::Gemini(p) => p.profile.clone(),
@@ -299,17 +319,14 @@ impl Provider {
     }
 
     pub fn is_local(&self) -> bool {
+        let local_url = |u: &str| {
+            u.contains("localhost") || u.contains("127.0.0.1") || u.contains("[::1]")
+        };
         match self {
             Provider::Ollama(_) => true,
-            Provider::OpenAi(p) => {
-                p.base_url.contains("localhost") || p.base_url.contains("127.0.0.1")
-            }
-            Provider::Anthropic(p) => {
-                p.base_url.contains("localhost") || p.base_url.contains("127.0.0.1")
-            }
-            Provider::Gemini(p) => {
-                p.base_url.contains("localhost") || p.base_url.contains("127.0.0.1")
-            }
+            Provider::OpenAi(p) | Provider::Magnitude(p) => local_url(&p.base_url),
+            Provider::Anthropic(p) => local_url(&p.base_url),
+            Provider::Gemini(p) => local_url(&p.base_url),
         }
     }
 

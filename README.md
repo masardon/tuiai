@@ -282,6 +282,32 @@ In the TUI, **`/model` becomes an Ollama manager** while the active backend is O
 
 Ollama itself only exposes *installed* models via `/api/tags` and has no complete "all models" API, so the picker reads the public library page as a catalog.
 
+### Magnitude (local GPU / RAM / SSD streaming)
+
+TuiAi also ships with a built-in `magnitude` backend profile (`http://127.0.0.1:10100/inference/v1`) talking to Magnitude's OpenAI-compatible API:
+
+```bash
+tuiai magnitude start              # launches `magnitude serve` in the background
+tuiai magnitude status             # running state, model count, endpoint
+tuiai magnitude hardware           # inspect GPU / Vulkan / CUDA / Metal detection
+tuiai magnitude recommend          # models suited to this machine
+tuiai magnitude pull <MODEL_ID>    # download a model (or HF owner/repo[:QUANT])
+tuiai magnitude list               # exact model IDs from /inference/v1/models
+tuiai magnitude load <MODEL_ID>    # load into memory (unload / rm also available)
+
+tuiai backend use magnitude
+tuiai config set backends.magnitude.model <MODEL_ID>
+```
+
+In the TUI, **`/model` becomes a Magnitude manager** while the active backend is Magnitude: `Enter` set · `s` start · `x` stop · `l` load · `p` recommend/pull · `d` delete twice (refuses active model) · `r` refresh · `Esc` close.
+
+Magnitude's built-in server speaks plain HTTP only, so the localhost default uses `http://127.0.0.1:10100/inference/v1`. For remote Magnitude servers, place an HTTPS reverse proxy (e.g., Tailscale Serve) in front of Magnitude and add it with `https://`:
+
+```bash
+tuiai backend add mag-remote --kind magnitude \
+  --base-url https://mag.example.ts.net --model <MODEL_ID> --api-key <KEY>
+```
+
 Add a provider from a curated preset:
 
 ```bash

@@ -42,6 +42,7 @@ impl BackendProfile {
                 "anthropic" | "claude" => ProfileKind::Anthropic,
                 "ollama" => ProfileKind::Ollama,
                 "gemini" | "google" => ProfileKind::Gemini,
+                "magnitude" => ProfileKind::Magnitude,
                 _ => ProfileKind::OpenAi,
             };
         }
@@ -52,6 +53,8 @@ impl BackendProfile {
             ProfileKind::Gemini
         } else if url.contains("localhost:11434") || url.contains("127.0.0.1:11434") {
             ProfileKind::Ollama
+        } else if url.contains(":10100") || url.contains("/inference/v1") {
+            ProfileKind::Magnitude
         } else {
             ProfileKind::OpenAi
         }
@@ -84,6 +87,7 @@ pub enum ProfileKind {
     Anthropic,
     Ollama,
     Gemini,
+    Magnitude,
 }
 
 impl ProfileKind {
@@ -93,6 +97,7 @@ impl ProfileKind {
             ProfileKind::Anthropic => "anthropic",
             ProfileKind::Ollama => "ollama",
             ProfileKind::Gemini => "gemini",
+            ProfileKind::Magnitude => "magnitude",
         }
     }
 
@@ -102,6 +107,7 @@ impl ProfileKind {
             "anthropic" | "claude" => Some(ProfileKind::Anthropic),
             "ollama" => Some(ProfileKind::Ollama),
             "gemini" | "google" => Some(ProfileKind::Gemini),
+            "magnitude" => Some(ProfileKind::Magnitude),
             _ => None,
         }
     }
@@ -254,6 +260,14 @@ pub const PRESETS: &[Preset] = &[
         free: true,
         note: "monthly free credit across selected models",
     },
+    Preset {
+        id: "magnitude",
+        kind: ProfileKind::Magnitude,
+        base_url: "http://127.0.0.1:10100/inference/v1",
+        model: "",
+        free: true,
+        note: "local open models (GPU/RAM/SSD streaming; HTTPS via proxy for remote)",
+    },
 ];
 
 pub fn preset(id: &str) -> Option<&'static Preset> {
@@ -285,6 +299,15 @@ pub fn normalize_base_url(kind: ProfileKind, raw: &str) -> String {
             .unwrap_or(base.as_str())
             .to_string(),
         ProfileKind::Ollama => base,
+        ProfileKind::Magnitude => {
+            if url_path(&base).contains("inference/v1") || base.ends_with("/inference/v1") {
+                base
+            } else if base.ends_with("/inference") {
+                format!("{base}/v1")
+            } else {
+                format!("{base}/inference/v1")
+            }
+        }
     }
 }
 
@@ -347,6 +370,17 @@ fn default_profiles() -> BTreeMap<String, BackendProfile> {
             model: "llama3.2".into(),
             api_key: String::new(),
             kind: Some("ollama".into()),
+            reasoning_effort: None,
+            max_tokens: None,
+        },
+    );
+    m.insert(
+        "magnitude".into(),
+        BackendProfile {
+            base_url: "http://127.0.0.1:10100/inference/v1".into(),
+            model: String::new(),
+            api_key: String::new(),
+            kind: Some("magnitude".into()),
             reasoning_effort: None,
             max_tokens: None,
         },
@@ -891,6 +925,41 @@ model = "llama3.2:1b"
             normalize_base_url(ProfileKind::Ollama, "http://localhost:11434/"),
             "http://localhost:11434"
         );
+        assert_eq!(
+            normalize_base_url(ProfileKind::Magnitude, "http://127.0.0.1:10100"),
+            "http://127.0.0.1:10100/inference/v1"
+        );
+        assert_eq!(
+            normalize_base_url(ProfileKind::Magnitude, "http://127.0.0.1:10100/inference/"),
+            "http://127.0.0.1:10100/inference/v1"
+        );
+        assert_eq!(
+            normalize_base_url(
+                ProfileKind::Magnitude,
+                "https://mag.example.ts.net/inference/v1/"
+            ),
+            "https://mag.example.ts.net/inference/v1"
+        );
+    }
+
+    #[test]
+    fn magnitude_profile_defaults_and_autodetect() {
+        let cfg = Config::default();
+        assert_eq!(cfg.backend, "ollama");
+        assert!(cfg.backends.contains_key("ollama"));
+        let mag = cfg.backends.get("magnitude").expect("magnitude profile");
+        assert_eq!(mag.kind(), ProfileKind::Magnitude);
+        assert_eq!(mag.base_url, "http://127.0.0.1:10100/inference/v1");
+
+        let inferred = BackendProfile {
+            base_url: "http://127.0.0.1:10100".into(),
+            model: "m".into(),
+            api_key: String::new(),
+            kind: None,
+            reasoning_effort: None,
+            max_tokens: None,
+        };
+        assert_eq!(inferred.kind(), ProfileKind::Magnitude);
     }
 
     #[test]
@@ -928,8 +997,10 @@ model = "llama3.2:1b"
         cfg.backend = "groq".into();
         assert_eq!(cfg.active_profile().0, "groq");
         cfg.remove_backend("groq").unwrap();
-        assert_eq!(cfg.backend, "ollama");
+        assert_eq!(cfg.backend, "magnitude");
         assert!(cfg.remove_backend("missing").is_err());
+        cfg.remove_backend("magnitude").unwrap();
+        assert_eq!(cfg.backend, "ollama");
         assert!(cfg.remove_backend("ollama").is_err());
     }
 

@@ -48,6 +48,10 @@ enum Command {
         #[command(subcommand)]
         cmd: OllamaCmd,
     },
+    Magnitude {
+        #[command(subcommand)]
+        cmd: MagnitudeCmd,
+    },
     Graphify {
         path: String,
         #[arg(default_value = "all")]
@@ -104,6 +108,31 @@ enum OllamaCmd {
     Stop {},
     Status {},
     Pull { model: String },
+}
+
+#[derive(Subcommand)]
+enum MagnitudeCmd {
+    Start {},
+    Stop {},
+    Status {},
+    List {},
+    Recommend {
+        #[arg(long, default_value_t = 5)]
+        limit: u32,
+    },
+    Pull {
+        model: String,
+    },
+    Load {
+        model: String,
+    },
+    Unload {
+        model: Option<String>,
+    },
+    Rm {
+        model: String,
+    },
+    Hardware {},
 }
 
 #[derive(Subcommand)]
@@ -265,6 +294,107 @@ async fn async_main(cli: Cli) {
                         }
                     }
                 }
+            }
+        }
+        Some(Command::Magnitude { cmd }) => {
+            let cfg = tuiai_core::config::Config::load();
+            let (_, active) = cfg.active_profile();
+            let (base, key) = if active.kind() == tuiai_core::config::ProfileKind::Magnitude {
+                (active.base_url.clone(), active.api_key.clone())
+            } else if let Some(p) = cfg.backends.get("magnitude") {
+                (p.base_url.clone(), p.api_key.clone())
+            } else {
+                (
+                    tuiai_core::backend::magnitude::DEFAULT_BASE_URL.to_string(),
+                    String::new(),
+                )
+            };
+            let mgr = tuiai_core::backend::magnitude::MagnitudeMgr::new(base, key);
+            match cmd {
+                MagnitudeCmd::Start {} => match mgr.start().await {
+                    Ok(m) => println!("{m}"),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
+                },
+                MagnitudeCmd::Stop {} => match mgr.stop().await {
+                    Ok(m) => println!("{m}"),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
+                },
+                MagnitudeCmd::Status {} => {
+                    let running = mgr.status().await;
+                    if running {
+                        let count = mgr.list().await.len();
+                        println!("running ({count} models, {})", mgr.base_url);
+                    } else {
+                        println!("stopped");
+                        std::process::exit(1);
+                    }
+                }
+                MagnitudeCmd::List {} => {
+                    let models = mgr.list().await;
+                    if models.is_empty() {
+                        println!("no models available (check `tuiai magnitude status`)");
+                    } else {
+                        for m in models {
+                            println!("{m}");
+                        }
+                    }
+                }
+                MagnitudeCmd::Recommend { limit } => match mgr.recommend_text(limit).await {
+                    Ok(out) => println!("{out}"),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
+                },
+                MagnitudeCmd::Pull { model } => {
+                    let quiet = !std::io::IsTerminal::is_terminal(&std::io::stdout());
+                    let show = move |msg: String| {
+                        if !quiet {
+                            println!("{msg}");
+                        }
+                    };
+                    match mgr.pull(&model, show).await {
+                        Ok(status) => println!("done: {status}"),
+                        Err(e) => {
+                            eprintln!("{e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                MagnitudeCmd::Load { model } => match mgr.load(&model).await {
+                    Ok(out) => println!("{out}"),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
+                },
+                MagnitudeCmd::Unload { model } => match mgr.unload(model.as_deref()).await {
+                    Ok(out) => println!("{out}"),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
+                },
+                MagnitudeCmd::Rm { model } => match mgr.delete(&model).await {
+                    Ok(out) => println!("{out}"),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
+                },
+                MagnitudeCmd::Hardware {} => match mgr.hardware().await {
+                    Ok(out) => println!("{out}"),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
+                },
             }
         }
         Some(Command::Graphify { path, mode }) => {

@@ -16,7 +16,7 @@ pub enum BackendCmd {
         name: String,
         #[arg(long, help = "Start from a curated preset")]
         preset: Option<String>,
-        #[arg(long, help = "openai | anthropic | gemini | ollama")]
+        #[arg(long, help = "openai | anthropic | gemini | ollama | magnitude")]
         kind: Option<String>,
         #[arg(long)]
         base_url: Option<String>,
@@ -153,7 +153,7 @@ fn add(
     if let Some(k) = kind {
         let Some(kind) = ProfileKind::parse(&k) else {
             die(format!(
-                "unknown kind '{k}' (use openai, anthropic, gemini, or ollama)"
+                "unknown kind '{k}' (use openai, anthropic, gemini, ollama, or magnitude)"
             ));
         };
         profile.kind = Some(kind.as_str().into());

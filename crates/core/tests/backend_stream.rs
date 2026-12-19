@@ -328,3 +328,46 @@ async fn gemini_list_models_filters_generate_content() {
     let models = provider.list_models().await;
     assert_eq!(models, vec!["gemini-2.5-flash".to_string()]);
 }
+
+#[tokio::test]
+async fn magnitude_streams_text_and_tool_calls_over_openai_compat() {
+    let body = chunked(&[
+        r#"data: {"choices":[{"delta":{"content":"Hi "}}]}"#,
+        r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read_file","arguments":"{\"path\":\"a.rs\"}"}}]}}]}"#,
+        r#"data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":5,"completion_tokens":4}}"#,
+        "data: [DONE]",
+    ]);
+    let base = mock_server(vec![sse_response(&body)]).await;
+    let mut cfg = tuiai_core::config::Config::default();
+    cfg.backend = "magnitude".into();
+    cfg.upsert_backend(
+        "magnitude",
+        tuiai_core::config::BackendProfile {
+            base_url: base, // intentionally omit /inference/v1 to verify normalization
+            model: "local-mag-model".into(),
+            api_key: String::new(),
+            kind: Some("magnitude".into()),
+            reasoning_effort: None,
+            max_tokens: None,
+        },
+    );
+    let provider = tuiai_core::backend::Provider::from_config(&cfg);
+    assert!(provider.is_local());
+    let rx = provider.chat_stream(ChatRequest::default()).await.unwrap();
+    let events = collect(rx).await;
+    let texts: String = events
+        .iter()
+        .filter_map(|e| match e {
+            Ok(StreamEvent::Text(t)) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, "Hi ");
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Ok(StreamEvent::ToolCallStart { name, .. }) if name == "read_file")));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Ok(StreamEvent::Finish(f)) if f == &tuiai_core::backend::FinishReason::ToolUse
+    )));
+}
