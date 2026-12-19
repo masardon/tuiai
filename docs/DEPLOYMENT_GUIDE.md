@@ -51,6 +51,7 @@ Everything is under `~/.config/tuiai/` unless `TUIAI_CONFIG_DIR` is set:
 | `mcp-audit.jsonl` | MCP/HTTP write-tool audit trail |
 | `crash.log` | Panic log (`TUIAI_CRASH_LOG` overrides) |
 | `ollama.pid`, `ollama.log` | Only when TuiAi started the local Ollama server |
+| `magnitude.pid`, `magnitude.log` | Only when TuiAi started the local Magnitude server (`magnitude.log` mode `0600`) |
 
 ## 3. Backend setup
 
@@ -84,6 +85,29 @@ sudo chown -R "$USER":"$USER" /var/snap/ollama/common/models
 TuiAi surfaces the server's exact error in the TUI; it does not hide it behind a
 restart.
 
+### Local Magnitude
+
+```bash
+tuiai magnitude start              # launches `magnitude serve` in the background
+tuiai magnitude status             # running state, model count, endpoint
+tuiai magnitude hardware           # inspect GPU / Vulkan / CUDA / Metal detection
+tuiai magnitude recommend          # models suited to this machine
+tuiai magnitude pull <MODEL_ID>    # download a model (or HF owner/repo[:QUANT])
+tuiai magnitude list               # exact model IDs from /inference/v1/models
+tuiai backend use magnitude
+tuiai config set backends.magnitude.model <MODEL_ID>
+```
+
+TuiAi ships with a built-in `magnitude` profile at `http://127.0.0.1:10100/inference/v1`.
+Magnitude's built-in server speaks plain HTTP only, so remote deployments must place an
+HTTPS reverse proxy (such as Tailscale Serve) in front of Magnitude and register it with
+`https://`:
+
+```bash
+tuiai backend add mag-remote --kind magnitude \
+  --base-url https://mag.example.ts.net --model <MODEL_ID> --api-key <KEY>
+```
+
 ### Hosted providers
 
 ```bash
@@ -92,7 +116,7 @@ tuiai backend use groq
 tuiai backend test
 ```
 
-`--kind` is `openai`, `anthropic`, `gemini`, or `ollama`. Non-local base URLs
+`--kind` is `openai`, `anthropic`, `gemini`, `ollama`, or `magnitude`. Non-local base URLs
 must use HTTPS. Keys are stored in `config.json` (`0600`) and printed masked.
 
 ### WSL
@@ -129,9 +153,13 @@ model = "llama3.2:1b"
 ```
 
 Precedence: defaults < user `config.json` < nearest `.tuiai.toml`. Only the
-nearest file is applied. Disable it with `--no-project-config` or
-`TUIAI_NO_PROJECT_CONFIG=1`. Invalid files emit a warning and are ignored (the
-user config still applies).
+nearest file is applied. For security, `.tuiai.toml` is filtered through an
+allowlist — it can set safe tuning keys and `backends.<name>.{model,
+reasoning_effort, max_tokens}`, but cannot override `base_url`, `api_key`,
+`kind`, `tools_enabled`, `token`, `system_prompt`, or `system_instruction`
+(blocked keys warn on stderr and are ignored). Disable it with
+`--no-project-config` or `TUIAI_NO_PROJECT_CONFIG=1`. Invalid files emit a
+warning and are ignored (the user config still applies).
 
 ## 5. HTTP daemon
 
@@ -270,11 +298,12 @@ is unreachable, type a model name in the pull picker and press Enter.
 | Symptom | Check |
 | :--- | :--- |
 | `failed to spawn ollama serve` | Is `ollama` on `PATH`? Start it yourself or install Ollama. |
+| `magnitude CLI not found` | Install Magnitude CLI-only (`~/.magnitude/bin/magnitude`) or Desktop (`/usr/bin/magnitude`). |
 | Pull fails with `permission denied` | See the snap fix in section 3. |
 | Daemon returns 401 | Use the token from `config.json` (`tuiai config get token`). |
 | Daemon unreachable remotely | It binds loopback by design; use SSH tunneling / a proxy. |
 | TUI garbled after a crash | Run `reset`; inspect `~/.config/tuiai/crash.log`. |
-| Model list empty | `tuiai backend test`; for Ollama run `tuiai ollama status`. |
+| Model list empty | `tuiai backend test`; for Ollama run `tuiai ollama status`; for Magnitude run `tuiai magnitude status`. |
 | Project settings ignored | File must be named `.tuiai.toml` at/above the cwd; check `--no-project-config` and `TUIAI_NO_PROJECT_CONFIG`. |
 | Local model reply missing | Thinking models (e.g. nemotron) can answer entirely in the `thinking` channel; TuiAi surfaces it as the reply instead of erroring. |
 | Too heavy on a phone | `TUIAI_WORKER_THREADS=2 tuiai` caps background threads; release build is ~10 MB. |

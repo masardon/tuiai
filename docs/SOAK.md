@@ -10,11 +10,17 @@ export TUIAI_CONFIG_DIR=/tmp/tuiai-soak   # isolate from your real history
 ./target/release/tuiai
 ```
 
-Use a local Ollama model for the long runs so a stalled network cannot mask a leak:
+Use a local Ollama or Magnitude model for the long runs so a stalled network cannot mask a leak:
 
 ```bash
 tuiai ollama pull qwen2.5:3b
 tuiai config set backends.ollama.model qwen2.5:3b
+
+# or Magnitude
+tuiai magnitude start
+tuiai magnitude pull <MODEL_ID>
+tuiai backend use magnitude
+tuiai config set backends.magnitude.model <MODEL_ID>
 ```
 
 ## 1. Multi-hour TUI session
@@ -28,7 +34,7 @@ tuiai config set backends.ollama.model qwen2.5:3b
 
 ## 2. Provider resilience
 
-For each configured backend (OpenAI-compatible, Anthropic, Gemini, Ollama):
+For each configured backend (OpenAI-compatible, Anthropic, Gemini, Ollama, Magnitude):
 
 - [ ] Start a long stream, then drop the network / stop Ollama mid-stream.
       Expect a transient error, not a hang; `stream_idle_timeout` (default 240 s) must fire.
