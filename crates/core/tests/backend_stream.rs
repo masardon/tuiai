@@ -371,3 +371,32 @@ async fn magnitude_streams_text_and_tool_calls_over_openai_compat() {
         Ok(StreamEvent::Finish(f)) if f == &tuiai_core::backend::FinishReason::ToolUse
     )));
 }
+
+#[tokio::test]
+async fn anthropic_content_block_start_emits_tool_call() {
+    let body = chunked(&[
+        r#"data: {"type":"message_start","message":{"usage":{"input_tokens":10}}}"#,
+        r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_123","name":"read_file"}}"#,
+        r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"main.rs\"}"}}"#,
+        r#"data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":7}}"#,
+        r#"data: {"type":"message_stop"}"#,
+    ]);
+    let base = mock_server(vec![sse_response(&body)]).await;
+    let mut cfg = test_config(base);
+    cfg.backends.get_mut("mock").unwrap().kind = Some("anthropic".into());
+    let provider = Provider::from_config(&cfg);
+    let rx = provider.chat_stream(ChatRequest::default()).await.unwrap();
+    let events = collect(rx).await;
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Ok(StreamEvent::ToolCallStart { id, name, .. }) if id == "toolu_123" && name == "read_file"
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Ok(StreamEvent::ToolCallDelta { json, .. }) if json.contains("main.rs")
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Ok(StreamEvent::Finish(f)) if f == &tuiai_core::backend::FinishReason::ToolUse
+    )));
+}

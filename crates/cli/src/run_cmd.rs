@@ -64,7 +64,7 @@ pub async fn run(args: RunArgs) -> i32 {
     let _ = agent.ensure_session(args.session.as_deref());
 
     let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin()) && !args.json;
-    let auto_yes = args.yes || !interactive;
+    let auto_yes = args.yes;
 
     let (ev_tx, mut ev_rx) = mpsc::channel(256);
     let (confirm_tx, confirm_rx) = mpsc::channel(8);
@@ -133,6 +133,18 @@ pub async fn run(args: RunArgs) -> i32 {
                         .send(ConfirmDecision {
                             id: *id,
                             approved: true,
+                            always: false,
+                        })
+                        .await;
+                } else if !interactive {
+                    eprintln!(
+                        "⚠ declined {} action(s) — non-interactive run requires --yes to approve tool calls",
+                        calls.len()
+                    );
+                    let _ = confirm_tx
+                        .send(ConfirmDecision {
+                            id: *id,
+                            approved: false,
                             always: false,
                         })
                         .await;

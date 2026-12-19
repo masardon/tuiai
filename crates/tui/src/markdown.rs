@@ -652,7 +652,7 @@ fn list_item<'a>(trimmed: &'a str, raw: &'a str) -> Option<(ListMarker, &'a str,
 }
 
 fn task_state(content: &str) -> Option<bool> {
-    if content.len() >= 3 {
+    if content.len() >= 4 {
         let b = content.as_bytes();
         if b[0] == b'[' && b[2] == b']' && (b[3] as char) == ' ' {
             return match b[1] {
@@ -912,5 +912,16 @@ mod tests {
             .join("\n");
         assert!(text.contains("▎ quoted text"));
         assert!(text.contains("▎ more"));
+    }
+
+    #[test]
+    fn empty_checkbox_list_items_do_not_panic() {
+        let lines = render("- [ ]\n- [x]\n- [ ] todo");
+        let text: String = lines
+            .iter()
+            .map(|l| l.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("☐ todo"));
     }
 }

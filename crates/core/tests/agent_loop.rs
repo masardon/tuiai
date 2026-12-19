@@ -766,3 +766,111 @@ async fn stateless_tools_off_ignores_tool_calls_and_skips_store() {
     );
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test]
+#[allow(clippy::field_reassign_with_default, clippy::await_holding_lock)]
+async fn declined_batch_sends_declined_system_message() {
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("tuiai-agent-declined-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+    let r1 = sse(&[
+        tool_call_delta(
+            0,
+            "c1",
+            "write_file",
+            r#"{"path":"a.txt","content":"hi"}"#,
+        ),
+        finish("tool_calls"),
+        "data: [DONE]".to_string(),
+    ]);
+    let r2 = sse(&[
+        r#"data: {"choices":[{"delta":{"content":"Understood, skipped."}}]}"#.to_string(),
+        finish("stop"),
+        "data: [DONE]".to_string(),
+    ]);
+    let base = mock_server(vec![r1, r2]).await;
+
+    let mut agent = Agent::new(mock_cfg(base));
+    agent.workspace = None;
+    agent.set_stateless(true);
+    agent.build_mode = true;
+    std::env::set_current_dir(&dir).unwrap();
+
+    let (ev_tx, mut ev_rx) = mpsc::channel(128);
+    let (confirm_tx, confirm_rx) = mpsc::channel(4);
+    let handle = tokio::spawn(async move {
+        let _ = agent.run_turn("write a.txt", ev_tx, Some(confirm_rx)).await;
+        agent
+    });
+    while let Some(ev) = ev_rx.recv().await {
+        if let AgentEvent::ConfirmRequired { id, .. } = ev {
+            let _ = confirm_tx
+                .send(tuiai_core::protocol::ConfirmDecision {
+                    id,
+                    approved: false,
+                    always: false,
+                })
+                .await;
+        }
+    }
+    let agent = handle.await.unwrap();
+    assert!(!dir.join("a.txt").exists());
+    assert!(agent
+        .messages
+        .iter()
+        .any(|m| m.content.contains("DECLINED this batch")));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+#[allow(clippy::field_reassign_with_default, clippy::await_holding_lock)]
+async fn truncated_length_triggers_continuation() {
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("tuiai-agent-length-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+    let r1 = sse(&[
+        r#"data: {"choices":[{"delta":{"content":"part 1 "}}]}"#.to_string(),
+        finish("length"),
+        "data: [DONE]".to_string(),
+    ]);
+    let r2 = sse(&[
+        r#"data: {"choices":[{"delta":{"content":"part 2"}}]}"#.to_string(),
+        finish("stop"),
+        "data: [DONE]".to_string(),
+    ]);
+    let base = mock_server(vec![r1, r2]).await;
+
+    let mut agent = Agent::new(mock_cfg(base));
+    agent.workspace = None;
+    agent.set_stateless(true);
+    std::env::set_current_dir(&dir).unwrap();
+
+    let (ev_tx, mut ev_rx) = mpsc::channel(128);
+    let (_confirm_tx, confirm_rx) = mpsc::channel(4);
+    tokio::spawn(async move {
+        agent
+            .run_turn("write long doc", ev_tx, Some(confirm_rx))
+            .await
+    });
+
+    let mut saw_warn = false;
+    let mut text = String::new();
+    while let Some(ev) = ev_rx.recv().await {
+        match ev {
+            AgentEvent::Notice { message, .. } if message.contains("token limit") => {
+                saw_warn = true
+            }
+            AgentEvent::TextDelta { text: t } => text.push_str(&t),
+            _ => {}
+        }
+    }
+    assert!(saw_warn, "expected token limit continuation notice");
+    assert!(text.contains("part 1") && text.contains("part 2"));
+    std::fs::remove_dir_all(&dir).ok();
+}

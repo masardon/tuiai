@@ -630,7 +630,10 @@ impl App {
             Generic,
         }
         let target = {
-            let g = self.agent.lock().await;
+            let Ok(g) = self.agent.try_lock() else {
+                self.push_system("[busy — cancel running turn first with Ctrl+C]");
+                return;
+            };
             match &g.provider {
                 tuiai_core::backend::Provider::Ollama(o) => Manager::Ollama(o.base_url.clone()),
                 tuiai_core::backend::Provider::Magnitude(m) => {
@@ -1174,6 +1177,11 @@ impl App {
         let parts: Vec<&str> = input.trim().splitn(2, ' ').collect();
         let cmd = parts[0];
         let rest = parts.get(1).copied().unwrap_or("");
+        let needs_agent = !matches!(cmd, "/help" | "/clear" | "/exit" | "/quit" | "/copy" | "/queue");
+        if needs_agent && self.agent.try_lock().is_err() {
+            self.push_system("[busy — cancel running turn first with Ctrl+C]");
+            return;
+        }
         match cmd {
             "/help" => self.popup = Popup::Help { selected: 0 },
             "/new" => {

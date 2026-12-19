@@ -134,6 +134,21 @@ pub struct ChatBody {
     pub stream: Option<bool>,
 }
 
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn generate_api_token() -> String {
+    format!("tuiai-{}", tuiai_core::util::new_secret())
+}
+
 pub(crate) async fn token_ok(state: &AppState, headers: &HeaderMap) -> bool {
     let token = state.cfg.lock().await.token.clone();
     if token.is_empty() {
@@ -143,7 +158,7 @@ pub(crate) async fn token_ok(state: &AppState, headers: &HeaderMap) -> bool {
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .map(|t| t == token)
+        .map(|t| ct_eq(t.as_bytes(), token.as_bytes()))
         .unwrap_or(false)
 }
 
@@ -164,10 +179,20 @@ pub async fn serve(mut cfg: Config, port: u16, token_arg: Option<String>) -> Res
         cfg.token = t;
     }
     if cfg.token.is_empty() {
-        let t = format!("tuiai-{}", tuiai_core::util::new_id());
+        let t = generate_api_token();
         cfg.token = t.clone();
-        let _ = cfg.save();
-        println!("[tuiai-serve] generated local API token: {t}");
+        match cfg.save() {
+            Ok(()) => {
+                println!(
+                    "[tuiai-serve] generated local API token and saved to {} (read with: tuiai config get token)",
+                    Config::config_file().display()
+                );
+            }
+            Err(e) => {
+                eprintln!("[tuiai-serve] warning: failed to save generated token ({e})");
+                println!("[tuiai-serve] generated local API token (not persisted): {t}");
+            }
+        }
     }
     println!("[tuiai-serve] listening on 127.0.0.1:{port} (auth: Bearer token)");
     let state = AppState {

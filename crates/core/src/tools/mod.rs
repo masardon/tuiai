@@ -354,8 +354,31 @@ fn sandbox_check(ctx: &ToolCtx, path: &str) -> Result<PathBuf, ToolError> {
     Ok(target)
 }
 
+fn normalize_lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    if !path.is_absolute() {
+                        out.push(comp);
+                    }
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    if out.as_os_str().is_empty() && path.is_absolute() {
+        out.push("/");
+    }
+    out
+}
+
 fn resolve_final(mut path: PathBuf) -> std::io::Result<PathBuf> {
     for _ in 0..8 {
+        path = normalize_lexical(&path);
         let meta = match std::fs::symlink_metadata(&path) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(path),
@@ -377,6 +400,7 @@ fn resolve_final(mut path: PathBuf) -> std::io::Result<PathBuf> {
                 .unwrap_or(std::path::Path::new("/"))
                 .join(link)
         };
+        path = normalize_lexical(&path);
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::InvalidInput,
@@ -619,6 +643,14 @@ fn search_files(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
     } else {
         ctx.cwd.join(&base)
     };
+    let base_check = base.canonicalize().unwrap_or_else(|_| normalize_lexical(&base));
+    let base_s = format!("{}/", base.to_string_lossy().trim_end_matches('/'));
+    let check_s = format!("{}/", base_check.to_string_lossy().trim_end_matches('/'));
+    if sensitive(&base_s) || sensitive(&check_s) {
+        return Err(ToolError::s(
+            "Error: path looks like it contains secrets — refusing to search.",
+        ));
+    }
     let ignore_case = args
         .get("ignore_case")
         .and_then(|v| v.as_bool())
@@ -650,6 +682,15 @@ fn search_files(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
     for entry in walker.flatten() {
         if !entry.file_type().is_file() {
             continue;
+        }
+        let raw_p = entry.path().to_string_lossy();
+        if sensitive(&raw_p) {
+            continue;
+        }
+        if let Ok(canon) = entry.path().canonicalize() {
+            if sensitive(&canon.to_string_lossy()) {
+                continue;
+            }
         }
         let name = entry.file_name().to_string_lossy().to_string();
         if name.ends_with(".db") || name.ends_with(".lock") {

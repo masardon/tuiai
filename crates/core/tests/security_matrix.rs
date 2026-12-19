@@ -316,3 +316,68 @@ async fn plan_run_command_boundary_via_dispatch() {
     assert!(ok.unwrap().text.contains("hello"));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test]
+#[cfg(unix)]
+async fn dangling_relative_dotdot_symlink_blocked() {
+    let base = tmpdir("reldangle");
+    let work = base.join("work");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink("../outside/escape.txt", work.join("link.txt")).unwrap();
+    let res = tools::dispatch(
+        &ctx(&work, true),
+        "write_file",
+        &json!({"path": "link.txt", "content": "boom"}),
+    )
+    .await;
+    assert!(res.is_err(), "relative dangling .. symlink must be blocked");
+    assert!(!outside.join("escape.txt").exists());
+    std::fs::remove_dir_all(&base).ok();
+}
+
+#[tokio::test]
+async fn search_files_blocks_sensitive_paths() {
+    let base = tmpdir("searchsec");
+    let ssh = base.join(".ssh");
+    std::fs::create_dir_all(&ssh).unwrap();
+    std::fs::write(ssh.join("id_rsa"), "PRIVATE KEY MATERIAL\n").unwrap();
+    let res = tools::dispatch(
+        &ctx(&base, false),
+        "search_files",
+        &json!({"path": ssh.to_string_lossy(), "pattern": "PRIVATE"}),
+    )
+    .await;
+    assert!(res.is_err(), "search_files must refuse sensitive base dir");
+    std::fs::remove_dir_all(&base).ok();
+}
+
+#[test]
+fn ssrf_blocks_ipv6_ula_and_special_ranges() {
+    use std::net::IpAddr;
+    use tuiai_core::tools::web::ip_private;
+    for addr in [
+        "fc00::1",
+        "fd12:3456:789a::1",
+        "fec0::1",
+        "2001:0000::1",
+        "64:ff9b:1::1",
+        "::192.168.1.1",
+        "0.1.2.3",
+        "192.0.0.1",
+        "192.0.2.1",
+        "198.18.0.1",
+        "198.51.100.1",
+        "203.0.113.1",
+        "240.0.0.1",
+        "255.255.255.255",
+    ] {
+        let ip: IpAddr = addr.parse().unwrap();
+        assert!(ip_private(&ip), "{addr} should be blocked");
+    }
+    for pub_addr in ["1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"] {
+        let ip: IpAddr = pub_addr.parse().unwrap();
+        assert!(!ip_private(&ip), "{pub_addr} should be allowed");
+    }
+}

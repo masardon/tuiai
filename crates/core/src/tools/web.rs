@@ -14,19 +14,34 @@ pub fn allow_private() -> bool {
 pub fn ip_private(ip: &IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
+            let o = v4.octets();
             v4.is_private()
                 || v4.is_loopback()
                 || v4.is_link_local()
                 || v4.is_unspecified()
                 || v4.is_multicast()
-                || v4.octets()[0] == 100 && (v4.octets()[1] & 0xC0) == 64
+                || v4.is_broadcast()
+                || o[0] == 0
+                || (o[0] == 100 && (o[1] & 0xC0) == 64)
+                || (o[0] == 192 && o[1] == 0 && (o[2] == 0 || o[2] == 2))
+                || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
+                || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+                || (o[0] == 203 && o[1] == 0 && o[2] == 113)
+                || (o[0] & 0xF0) == 240
         }
         IpAddr::V6(v6) => {
+            let seg = v6.segments();
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return ip_private(&IpAddr::V4(v4));
             }
+            if seg[0] == 0 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0 && seg[4] == 0 && seg[5] == 0
+                && !v6.is_loopback()
+                && !v6.is_unspecified()
+            {
+                // Deprecated IPv4-compatible IPv6 (::a.b.c.d)
+                return true;
+            }
             if let Some(v4) = v6.to_ipv4() {
-                let seg = v6.segments();
                 if seg[0] == 0x2002 {
                     return ip_private(&IpAddr::V4(v4));
                 }
@@ -34,7 +49,20 @@ pub fn ip_private(ip: &IpAddr) -> bool {
                     return ip_private(&IpAddr::V4(v4));
                 }
             }
+            // Local-use NAT64 (64:ff9b:1::/48)
+            if seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0x0001 {
+                return true;
+            }
+            // Teredo (2001:0000::/32)
+            if seg[0] == 0x2001 && seg[1] == 0x0000 {
+                return true;
+            }
+            // Site-local deprecated (fec0::/10)
+            if (seg[0] & 0xffc0) == 0xfec0 {
+                return true;
+            }
             v6.is_loopback()
+                || v6.is_unique_local()
                 || v6.is_unicast_link_local()
                 || v6.is_unspecified()
                 || v6.is_multicast()

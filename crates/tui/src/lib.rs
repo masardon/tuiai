@@ -15,8 +15,28 @@ use app::{App, Popup, HELP_ITEMS};
 use tuiai_core::config::Config;
 use tuiai_core::protocol::{AgentEvent, Level};
 
+fn restore_terminal_best_effort() {
+    use std::io::Write;
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        crossterm::event::DisableMouseCapture,
+        crossterm::event::DisableBracketedPaste,
+        crossterm::terminal::LeaveAlternateScreen,
+        crossterm::cursor::Show
+    );
+    let mut out = std::io::stdout();
+    let _ = out.write_all(RESTORE_TITLE);
+    let _ = out.flush();
+    let _ = crossterm::terminal::disable_raw_mode();
+}
+
 pub async fn run(cfg: Config) -> std::io::Result<()> {
     let mut terminal = setup()?;
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        restore_terminal_best_effort();
+        prev_hook(info);
+    }));
     let res = event_loop(&mut terminal, cfg).await;
     restore(terminal)?;
     res
@@ -139,13 +159,22 @@ async fn event_loop(
                     _ => {}
                 }
             }
-            Some(event) = async {
+            event = async {
                 match app.ev_rx.as_mut() {
                     Some(rx) => rx.recv().await,
                     None => std::future::pending().await,
                 }
             } => {
-                handle_agent_event(&mut app, event).await;
+                match event {
+                    Some(ev) => handle_agent_event(&mut app, ev).await,
+                    None => {
+                        app.ev_rx = None;
+                        app.confirm_tx = None;
+                        app.turn_active = false;
+                        app.turn_started = None;
+                        app.push_notice(Level::Error, "turn ended unexpectedly");
+                    }
+                }
             }
             Some(msg) = notify_rx.recv() => {
                 app.push_notice(Level::Info, &msg);
@@ -155,7 +184,9 @@ async fn event_loop(
             break;
         }
     }
-    let _ = app.agent.lock().await.cfg.save();
+    if let Ok(g) = app.agent.try_lock() {
+        let _ = g.cfg.save();
+    }
     Ok(())
 }
 
@@ -813,12 +844,18 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         match key.code {
             KeyCode::Char('t') | KeyCode::Char('T') => {
-                let on = {
-                    let mut g = app.agent.lock().await;
-                    g.build_mode = !g.build_mode;
-                    g.build_mode
+                let on = match app.agent.try_lock() {
+                    Ok(mut g) => {
+                        g.build_mode = !g.build_mode;
+                        Some(g.build_mode)
+                    }
+                    Err(_) => None,
                 };
-                app.push_system(if on { "[BUILD mode]" } else { "[PLAN mode]" });
+                match on {
+                    Some(true) => app.push_system("[BUILD mode]"),
+                    Some(false) => app.push_system("[PLAN mode]"),
+                    None => app.push_system("[busy — cancel running turn first with Ctrl+C]"),
+                }
             }
             KeyCode::Char('j') | KeyCode::Char('J') => app.input.insert_char('\n'),
             KeyCode::Char('w') | KeyCode::Char('W') => app.input.delete_word_back(),
@@ -903,7 +940,9 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
         }
         KeyCode::F(2) => {
             app.sidebar = !app.sidebar;
-            app.agent.lock().await.cfg.sidebar = app.sidebar;
+            if let Ok(mut g) = app.agent.try_lock() {
+                g.cfg.sidebar = app.sidebar;
+            }
         }
         KeyCode::PageUp => app.page_up(20),
         KeyCode::PageDown => app.page_down(20),

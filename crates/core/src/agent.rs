@@ -359,6 +359,24 @@ impl Agent {
             let truncated = matches!(finish, Some(FinishReason::Length));
 
             if !wants_tools {
+                if truncated && iterations + 1 < self.cfg.max_iterations {
+                    iterations += 1;
+                    if !text_out.is_empty() {
+                        self.messages
+                            .push(ChatMessage::assistant(text_out.clone(), vec![]));
+                    }
+                    self.messages.push(ChatMessage::system(
+                        "Your output was cut off by the token limit. Continue in SMALLER pieces: use write_file with append=true for the next section instead of one giant call. Do not repeat what you already wrote.",
+                    ));
+                    let _ = ev
+                        .send(AgentEvent::Notice {
+                            level: Level::Warn,
+                            message: "output hit the token limit — asking the model to split the write"
+                                .into(),
+                        })
+                        .await;
+                    continue;
+                }
                 final_reply = text_out;
                 break;
             }
@@ -417,18 +435,6 @@ impl Agent {
                         "The user DECLINED this batch of actions. Do not retry them; answer directly or propose a different approach in plain text.",
                     ));
                 }
-            }
-            if truncated {
-                self.messages.push(ChatMessage::system(
-                    "Your output was cut off by the token limit. Continue in SMALLER pieces: use write_file with append=true for the next section instead of one giant call. Do not repeat what you already wrote.",
-                ));
-                let _ = ev
-                    .send(AgentEvent::Notice {
-                        level: Level::Warn,
-                        message: "output hit the token limit — asking the model to split the write"
-                            .into(),
-                    })
-                    .await;
             }
         }
 
@@ -626,6 +632,7 @@ impl Agent {
                 }
             }
         }
+        let mut declined_everything = false;
         if !need_confirm.is_empty() {
             let confirm_calls: Vec<ConfirmCall> = need_confirm
                 .iter()
@@ -680,6 +687,9 @@ impl Agent {
                     });
                 }
             } else {
+                if safe_calls.is_empty() {
+                    declined_everything = true;
+                }
                 for c in &need_confirm {
                     results.push((
                         c.clone(),
@@ -737,8 +747,12 @@ impl Agent {
             let items = self.todos.lock().unwrap().clone();
             let _ = ev.try_send(AgentEvent::Todos { items });
         }
-        self.last_round_failed = all_failed;
-        if any_failed {
+        self.last_round_failed = if declined_everything {
+            false
+        } else {
+            all_failed
+        };
+        if any_failed && !declined_everything {
             let first_fail = ordered
                 .iter()
                 .find(|r| !r.1)
@@ -750,7 +764,6 @@ impl Agent {
                 )));
             }
         }
-        let declined_everything = !executed_any && !need_confirm.is_empty();
         if declined_everything {
             return BatchOutcome::Declined;
         }
