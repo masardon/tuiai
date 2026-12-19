@@ -481,17 +481,14 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                     *selected = 0;
                 }
                 KeyCode::Enter => {
-                    let target = filtered
-                        .get(*selected)
-                        .map(|m| m.id.clone())
-                        .or_else(|| {
-                            let q = query.trim();
-                            if q.is_empty() {
-                                None
-                            } else {
-                                Some(q.to_string())
-                            }
-                        });
+                    let target = filtered.get(*selected).map(|m| m.id.clone()).or_else(|| {
+                        let q = query.trim();
+                        if q.is_empty() {
+                            None
+                        } else {
+                            Some(q.to_string())
+                        }
+                    });
                     if let Some(model) = target {
                         let st = state.clone();
                         App::spawn_magnitude_pull(&st, model);

@@ -777,12 +777,7 @@ async fn declined_batch_sends_declined_system_message() {
     std::env::set_var("TUIAI_CONFIG_DIR", &dir);
 
     let r1 = sse(&[
-        tool_call_delta(
-            0,
-            "c1",
-            "write_file",
-            r#"{"path":"a.txt","content":"hi"}"#,
-        ),
+        tool_call_delta(0, "c1", "write_file", r#"{"path":"a.txt","content":"hi"}"#),
         finish("tool_calls"),
         "data: [DONE]".to_string(),
     ]);

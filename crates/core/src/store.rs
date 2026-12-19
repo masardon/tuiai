@@ -407,7 +407,7 @@ impl Store {
     pub fn log_usage(&self, model: &str, input: u64, output: u64, conv: Option<&str>) {
         let _ = self.conn.execute(
             "INSERT INTO usage_log(ts, model, input, output, conv_id) VALUES (?,?,?,?,?)",
-            params![crate::util::now_ts(), model, input, output, conv],
+            params![crate::util::now_ts(), model, input as i64, output as i64, conv],
         );
     }
 
@@ -421,8 +421,8 @@ impl Store {
         stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
-                r.get::<_, u64>(1)?,
-                r.get::<_, u64>(2)?,
+                r.get::<_, i64>(1)?.max(0) as u64,
+                r.get::<_, i64>(2)?.max(0) as u64,
             ))
         })
         .map(|rows| rows.flatten().collect())

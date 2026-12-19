@@ -643,7 +643,9 @@ fn search_files(ctx: &ToolCtx, args: &Value) -> Result<ToolOutput, ToolError> {
     } else {
         ctx.cwd.join(&base)
     };
-    let base_check = base.canonicalize().unwrap_or_else(|_| normalize_lexical(&base));
+    let base_check = base
+        .canonicalize()
+        .unwrap_or_else(|_| normalize_lexical(&base));
     let base_s = format!("{}/", base.to_string_lossy().trim_end_matches('/'));
     let check_s = format!("{}/", base_check.to_string_lossy().trim_end_matches('/'));
     if sensitive(&base_s) || sensitive(&check_s) {

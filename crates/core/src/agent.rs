@@ -371,8 +371,9 @@ impl Agent {
                     let _ = ev
                         .send(AgentEvent::Notice {
                             level: Level::Warn,
-                            message: "output hit the token limit — asking the model to split the write"
-                                .into(),
+                            message:
+                                "output hit the token limit — asking the model to split the write"
+                                    .into(),
                         })
                         .await;
                     continue;

@@ -66,7 +66,9 @@ pub async fn self_update() -> Result<String, String> {
             }
         })
         .ok_or_else(|| {
-            format!("sha256sums.txt has no exact entry for '{asset_name}' — refusing unverified update")
+            format!(
+                "sha256sums.txt has no exact entry for '{asset_name}' — refusing unverified update"
+            )
         })?;
     let bytes = client
         .get(url)

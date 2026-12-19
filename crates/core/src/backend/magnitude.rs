@@ -442,9 +442,9 @@ mod tests {
                         .to_string()
                 } else if first_line.starts_with("GET /inference/v1/models ") {
                     let ok = match expected_auth {
-                        Some(tok) => req
-                            .lines()
-                            .any(|l| l.eq_ignore_ascii_case(&format!("authorization: bearer {tok}"))),
+                        Some(tok) => req.lines().any(|l| {
+                            l.eq_ignore_ascii_case(&format!("authorization: bearer {tok}"))
+                        }),
                         None => true,
                     };
                     if ok {

@@ -1177,7 +1177,10 @@ impl App {
         let parts: Vec<&str> = input.trim().splitn(2, ' ').collect();
         let cmd = parts[0];
         let rest = parts.get(1).copied().unwrap_or("");
-        let needs_agent = !matches!(cmd, "/help" | "/clear" | "/exit" | "/quit" | "/copy" | "/queue");
+        let needs_agent = !matches!(
+            cmd,
+            "/help" | "/clear" | "/exit" | "/quit" | "/copy" | "/queue"
+        );
         if needs_agent && self.agent.try_lock().is_err() {
             self.push_system("[busy — cancel running turn first with Ctrl+C]");
             return;

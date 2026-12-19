@@ -34,7 +34,12 @@ pub fn ip_private(ip: &IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return ip_private(&IpAddr::V4(v4));
             }
-            if seg[0] == 0 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0 && seg[4] == 0 && seg[5] == 0
+            if seg[0] == 0
+                && seg[1] == 0
+                && seg[2] == 0
+                && seg[3] == 0
+                && seg[4] == 0
+                && seg[5] == 0
                 && !v6.is_loopback()
                 && !v6.is_unspecified()
             {

@@ -254,10 +254,7 @@ impl Provider {
             )),
             ProfileKind::Magnitude => Provider::Magnitude(openai::OpenAi {
                 profile: name.to_string(),
-                base_url: crate::config::normalize_base_url(
-                    ProfileKind::Magnitude,
-                    &prof.base_url,
-                ),
+                base_url: crate::config::normalize_base_url(ProfileKind::Magnitude, &prof.base_url),
                 model: prof.model.clone(),
                 api_key: prof.api_key.clone(),
                 reasoning_effort: prof.reasoning_effort.clone(),
@@ -319,9 +316,8 @@ impl Provider {
     }
 
     pub fn is_local(&self) -> bool {
-        let local_url = |u: &str| {
-            u.contains("localhost") || u.contains("127.0.0.1") || u.contains("[::1]")
-        };
+        let local_url =
+            |u: &str| u.contains("localhost") || u.contains("127.0.0.1") || u.contains("[::1]");
         match self {
             Provider::Ollama(_) => true,
             Provider::OpenAi(p) | Provider::Magnitude(p) => local_url(&p.base_url),
