@@ -687,10 +687,12 @@ impl McpClient {
         let transport = cfg.effective_transport();
         let timeout = Duration::from_secs(cfg.timeout_secs.max(5));
         let inner = match transport {
-            McpTransport::Stdio => TransportInner::Stdio(StdioTransport::spawn(cfg, timeout).await?),
-            McpTransport::StreamableHttp => {
-                TransportInner::StreamableHttp(StreamableHttpTransport::new(cfg, verify_tls, timeout)?)
+            McpTransport::Stdio => {
+                TransportInner::Stdio(StdioTransport::spawn(cfg, timeout).await?)
             }
+            McpTransport::StreamableHttp => TransportInner::StreamableHttp(
+                StreamableHttpTransport::new(cfg, verify_tls, timeout)?,
+            ),
             McpTransport::Sse => {
                 TransportInner::Sse(SseTransport::connect(cfg, verify_tls, timeout).await?)
             }
@@ -957,8 +959,10 @@ impl McpManager {
         sorted.sort_by_key(|(k, _)| *k);
         for (srv, client) in sorted {
             for t in &client.tools {
-                self.tool_map
-                    .insert(t.exposed_name.clone(), (srv.clone(), t.original_name.clone()));
+                self.tool_map.insert(
+                    t.exposed_name.clone(),
+                    (srv.clone(), t.original_name.clone()),
+                );
             }
         }
     }
@@ -977,7 +981,11 @@ impl McpManager {
         scfg.is_tool_trusted(orig)
     }
 
-    pub async fn call_tool(&mut self, exposed_name: &str, args: &Value) -> Result<(bool, String), String> {
+    pub async fn call_tool(
+        &mut self,
+        exposed_name: &str,
+        args: &Value,
+    ) -> Result<(bool, String), String> {
         let (srv, orig) = self
             .tool_map
             .get(exposed_name)
@@ -1098,14 +1106,18 @@ pub fn normalize_tool_schema(mut schema: Value) -> Value {
     if !obj.contains_key("type") {
         obj.insert("type".into(), json!("object"));
     }
-    if obj.get("type").and_then(|v| v.as_str()) == Some("object") && !obj.contains_key("properties") {
+    if obj.get("type").and_then(|v| v.as_str()) == Some("object") && !obj.contains_key("properties")
+    {
         obj.insert("properties".into(), json!({}));
     }
     schema
 }
 
 pub fn format_tool_result(val: &Value, max_chars: usize) -> (bool, String) {
-    let is_error = val.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
+    let is_error = val
+        .get("isError")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let mut parts: Vec<String> = Vec::new();
     if let Some(items) = val.get("content").and_then(|v| v.as_array()) {
         for item in items {

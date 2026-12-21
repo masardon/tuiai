@@ -110,15 +110,11 @@ async fn event_loop(
         if app.mouse_capture != mouse_on {
             mouse_on = app.mouse_capture;
             if mouse_on {
-                let _ = crossterm::execute!(
-                    std::io::stdout(),
-                    crossterm::event::EnableMouseCapture
-                );
+                let _ =
+                    crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture);
             } else {
-                let _ = crossterm::execute!(
-                    std::io::stdout(),
-                    crossterm::event::DisableMouseCapture
-                );
+                let _ =
+                    crossterm::execute!(std::io::stdout(), crossterm::event::DisableMouseCapture);
             }
         }
         terminal.draw(|f| ui::draw(f, &mut app))?;
@@ -1031,9 +1027,7 @@ fn apply_paste(app: &mut App, data: &str) {
                 _ => form.api_key.push_str(&single),
             }
         }
-        Popup::OllamaModels { .. }
-        | Popup::OllamaTags { .. }
-        | Popup::MagnitudeModels { .. } => {}
+        Popup::OllamaModels { .. } | Popup::OllamaTags { .. } | Popup::MagnitudeModels { .. } => {}
         _ => {
             let chars = normalized.chars().count();
             let lines = normalized.lines().count().max(1);

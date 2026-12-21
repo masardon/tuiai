@@ -17,7 +17,10 @@ pub enum McpCmd {
     /// Add or update an external MCP server (stdio, streamable_http, or sse)
     Add {
         name: String,
-        #[arg(long, help = "stdio | streamable_http | sse (auto-inferred if omitted)")]
+        #[arg(
+            long,
+            help = "stdio | streamable_http | sse (auto-inferred if omitted)"
+        )]
         transport: Option<String>,
         #[arg(long, help = "Executable for stdio transport")]
         command: Option<String>,
@@ -46,10 +49,7 @@ pub enum McpCmd {
             help = "Only expose matching tool name/glob (repeatable)"
         )]
         allow_tools: Vec<String>,
-        #[arg(
-            long = "deny-tool",
-            help = "Hide matching tool name/glob (repeatable)"
-        )]
+        #[arg(long = "deny-tool", help = "Hide matching tool name/glob (repeatable)")]
         deny_tools: Vec<String>,
         #[arg(long, default_value_t = 30, help = "Request timeout in seconds")]
         timeout: u64,
@@ -143,7 +143,10 @@ pub fn mask_secret_value(raw: &str) -> String {
     if raw.contains("${") && !raw.contains(' ') {
         return raw.to_string();
     }
-    if let Some(rest) = raw.strip_prefix("Bearer ").or_else(|| raw.strip_prefix("bearer ")) {
+    if let Some(rest) = raw
+        .strip_prefix("Bearer ")
+        .or_else(|| raw.strip_prefix("bearer "))
+    {
         let trimmed = rest.trim();
         if trimmed.starts_with("${") && trimmed.ends_with('}') {
             return raw.to_string();
@@ -381,7 +384,10 @@ async fn test(name: Option<&str>) -> i32 {
             }
             Err(e) => {
                 any_fail = true;
-                eprintln!("fail: {srv} ({}) — {e}", scfg.effective_transport().as_str());
+                eprintln!(
+                    "fail: {srv} ({}) — {e}",
+                    scfg.effective_transport().as_str()
+                );
             }
         }
     }
@@ -520,6 +526,9 @@ fn import_file(file: &str) -> i32 {
         eprintln!("could not save config: {e}");
         return 1;
     }
-    println!("saved {count} MCP server(s) to {}", Config::config_file().display());
+    println!(
+        "saved {count} MCP server(s) to {}",
+        Config::config_file().display()
+    );
     0
 }

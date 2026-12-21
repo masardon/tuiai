@@ -324,7 +324,14 @@ fn mcp_client_cli_add_list_show_toggle_import_remove() {
     // Add stdio server using trailing `-- <cmd> <args...>`.
     let out = run_cli(
         &dir,
-        &["mcp", "add", "open-pencil", "--", "open-pencil-mcp", "--stdio"],
+        &[
+            "mcp",
+            "add",
+            "open-pencil",
+            "--",
+            "open-pencil-mcp",
+            "--stdio",
+        ],
     );
     assert!(
         out.status.success(),
@@ -399,10 +406,7 @@ fn mcp_client_cli_add_list_show_toggle_import_remove() {
         r#"{"mcpServers":{"genoffice":{"command":"genoffice-mcp","args":["--stdio"]}}}"#,
     )
     .unwrap();
-    let out = run_cli(
-        &dir,
-        &["mcp", "import", import_path.to_str().unwrap()],
-    );
+    let out = run_cli(&dir, &["mcp", "import", import_path.to_str().unwrap()]);
     assert!(
         out.status.success(),
         "mcp import failed: {}",

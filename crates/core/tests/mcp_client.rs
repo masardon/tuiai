@@ -89,8 +89,14 @@ fn tool_name_sanitization_truncation_and_schema_norm() {
     let short = expose_tool_name("open-pencil", "get_node");
     assert_eq!(short, "mcp__open-pencil__get_node");
 
-    let long1 = expose_tool_name("kbti-mcp", &format!("{}a", "very_long_tool_name_".repeat(5)));
-    let long2 = expose_tool_name("kbti-mcp", &format!("{}b", "very_long_tool_name_".repeat(5)));
+    let long1 = expose_tool_name(
+        "kbti-mcp",
+        &format!("{}a", "very_long_tool_name_".repeat(5)),
+    );
+    let long2 = expose_tool_name(
+        "kbti-mcp",
+        &format!("{}b", "very_long_tool_name_".repeat(5)),
+    );
     assert!(long1.len() <= 64);
     assert!(long2.len() <= 64);
     assert_ne!(long1, long2);
@@ -105,7 +111,8 @@ fn tool_name_sanitization_truncation_and_schema_norm() {
         normalize_tool_schema(json!({})),
         json!({"type": "object", "properties": {}})
     );
-    let kept = normalize_tool_schema(json!({"type": "object", "properties": {"a": {"type": "string"}}}));
+    let kept =
+        normalize_tool_schema(json!({"type": "object", "properties": {"a": {"type": "string"}}}));
     assert_eq!(kept["properties"]["a"]["type"], "string");
 }
 
@@ -155,9 +162,18 @@ fn import_standard_mcp_servers_json_and_block_project_overlay() {
     }"#;
     let (servers, warnings) = import_mcp_servers_json(raw).unwrap();
     assert_eq!(servers.len(), 3);
-    assert_eq!(servers["open-pencil"].effective_transport(), McpTransport::Stdio);
-    assert_eq!(servers["kbti-mcp"].effective_transport(), McpTransport::StreamableHttp);
-    assert_eq!(servers["pencil-cloud"].effective_transport(), McpTransport::Sse);
+    assert_eq!(
+        servers["open-pencil"].effective_transport(),
+        McpTransport::Stdio
+    );
+    assert_eq!(
+        servers["kbti-mcp"].effective_transport(),
+        McpTransport::StreamableHttp
+    );
+    assert_eq!(
+        servers["pencil-cloud"].effective_transport(),
+        McpTransport::Sse
+    );
     assert!(!servers["pencil-cloud"].enabled);
     assert!(warnings.iter().any(|w| w.contains("bad-http")));
 }
@@ -269,7 +285,9 @@ async fn streamable_http_json_pagination_session_and_404_reconnect() {
 
             if method == "notifications/initialized" {
                 let _ = stream
-                    .write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .write_all(
+                        b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
                     .await;
                 continue;
             }
@@ -378,7 +396,11 @@ async fn streamable_http_json_pagination_session_and_404_reconnect() {
         .unwrap();
     assert!(ok);
     assert_eq!(text, "http-tool-ok");
-    assert_eq!(calls.load(Ordering::SeqCst), 2, "must reconnect once after 404");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "must reconnect once after 404"
+    );
 
     mgr.reset().await;
     server.abort();
@@ -402,7 +424,9 @@ async fn streamable_http_sse_response_skips_notifications() {
             let id = msg.get("id").and_then(|v| v.as_u64());
             if method == "notifications/initialized" {
                 let _ = stream
-                    .write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .write_all(
+                        b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
                     .await;
                 continue;
             }
@@ -441,7 +465,10 @@ async fn streamable_http_sse_response_skips_notifications() {
     };
     let client = McpClient::connect("shttp", &scfg, true).await.unwrap();
     assert_eq!(client.tools.len(), 1);
-    let (ok, text) = client.call_tool("ping_tool", &json!({}), 500).await.unwrap();
+    let (ok, text) = client
+        .call_tool("ping_tool", &json!({}), 500)
+        .await
+        .unwrap();
     assert!(ok);
     assert_eq!(text, "from-sse-response");
     client.close().await;
@@ -501,7 +528,9 @@ async fn legacy_sse_transport_endpoint_and_correlated_response() {
                     let _ = tx.send(resp.to_string()).await;
                 }
                 let _ = stream
-                    .write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .write_all(
+                        b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
                     .await;
             }
         }

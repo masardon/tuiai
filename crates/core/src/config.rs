@@ -497,8 +497,7 @@ impl McpServerConfig {
                 }
             }
             McpTransport::StreamableHttp | McpTransport::Sse => {
-                validate_mcp_url(&self.url)
-                    .map_err(|e| format!("MCP server '{name}': {e}"))?;
+                validate_mcp_url(&self.url).map_err(|e| format!("MCP server '{name}': {e}"))?;
             }
         }
         Ok(())
@@ -506,7 +505,10 @@ impl McpServerConfig {
 
     pub fn is_tool_allowed(&self, tool_name: &str) -> bool {
         if !self.allow_tools.is_empty()
-            && !self.allow_tools.iter().any(|p| mcp_glob_match(p, tool_name))
+            && !self
+                .allow_tools
+                .iter()
+                .any(|p| mcp_glob_match(p, tool_name))
         {
             return false;
         }
@@ -544,7 +546,8 @@ pub fn validate_mcp_url(raw: &str) -> Result<reqwest::Url, String> {
     if trimmed.is_empty() {
         return Err("URL cannot be empty".into());
     }
-    let parsed = reqwest::Url::parse(trimmed).map_err(|e| format!("invalid URL '{trimmed}': {e}"))?;
+    let parsed =
+        reqwest::Url::parse(trimmed).map_err(|e| format!("invalid URL '{trimmed}': {e}"))?;
     match parsed.scheme() {
         "https" => Ok(parsed),
         "http" => {
@@ -556,7 +559,9 @@ pub fn validate_mcp_url(raw: &str) -> Result<reqwest::Url, String> {
                 ))
             }
         }
-        other => Err(format!("unsupported URL scheme '{other}' (use https:// or loopback http://)")),
+        other => Err(format!(
+            "unsupported URL scheme '{other}' (use https:// or loopback http://)"
+        )),
     }
 }
 
