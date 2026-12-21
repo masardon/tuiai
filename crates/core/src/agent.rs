@@ -1117,14 +1117,21 @@ async fn until_stopped(stop: &Arc<AtomicBool>) {
     }
 }
 
+fn preview_of(c: &ToolCallReq) -> String {
+    let short: String = c.arguments.chars().take(80).collect();
+    format!("{}({})", c.name, short)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn runtime_identity_reports_tuiai_version_mode_and_tools() {
-        let mut cfg = Config::default();
-        cfg.backend = "ollama".into();
+        let cfg = Config {
+            backend: "ollama".into(),
+            ..Default::default()
+        };
         let mut agent = Agent::new(cfg);
         agent.tools_enabled = true;
         agent.build_mode = false;
@@ -1145,9 +1152,4 @@ mod tests {
         assert!(sys[0].content.contains("Tools: disabled for this turn."));
         assert!(!sys[0].content.contains("WORKING WITH TOOLS"));
     }
-}
-
-fn preview_of(c: &ToolCallReq) -> String {
-    let short: String = c.arguments.chars().take(80).collect();
-    format!("{}({})", c.name, short)
 }
