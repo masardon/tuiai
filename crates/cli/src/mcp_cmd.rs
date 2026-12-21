@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use serde_json::Value;
 
 use tuiai_core::config::{Config, McpServerConfig, McpTransport};
@@ -15,52 +15,7 @@ pub enum McpCmd {
     /// Show masked JSON configuration for an MCP server
     Show { name: String },
     /// Add or update an external MCP server (stdio, streamable_http, or sse)
-    Add {
-        name: String,
-        #[arg(
-            long,
-            help = "stdio | streamable_http | sse (auto-inferred if omitted)"
-        )]
-        transport: Option<String>,
-        #[arg(long, help = "Executable for stdio transport")]
-        command: Option<String>,
-        #[arg(long, value_delimiter = ',', help = "Comma-separated args for stdio")]
-        args: Vec<String>,
-        #[arg(long = "env", help = "Environment variable KEY=VALUE (repeatable)")]
-        envs: Vec<String>,
-        #[arg(long, help = "Endpoint URL for streamable_http or sse")]
-        url: Option<String>,
-        #[arg(long = "header", help = "HTTP header 'Key: Value' (repeatable)")]
-        headers: Vec<String>,
-        #[arg(
-            long,
-            help = "Shortcut to set 'Authorization: Bearer ${ENV_VAR}' header"
-        )]
-        bearer_env: Option<String>,
-        #[arg(long, help = "Auto-approve all tool calls from this server")]
-        trusted: bool,
-        #[arg(
-            long = "trust-tool",
-            help = "Auto-approve matching tool name/glob (repeatable, e.g. list_*)"
-        )]
-        trust_tools: Vec<String>,
-        #[arg(
-            long = "allow-tool",
-            help = "Only expose matching tool name/glob (repeatable)"
-        )]
-        allow_tools: Vec<String>,
-        #[arg(long = "deny-tool", help = "Hide matching tool name/glob (repeatable)")]
-        deny_tools: Vec<String>,
-        #[arg(long, default_value_t = 30, help = "Request timeout in seconds")]
-        timeout: u64,
-        #[arg(long, help = "Add server in disabled state")]
-        disabled: bool,
-        #[arg(
-            last = true,
-            help = "Trailing command and args for stdio: -- <cmd> <arg1> <arg2>"
-        )]
-        cmd_tail: Vec<String>,
-    },
+    Add(Box<McpAddArgs>),
     /// Remove an external MCP server
     Remove { name: String },
     /// Enable an external MCP server
@@ -82,6 +37,54 @@ pub enum McpCmd {
     Import { file: String },
 }
 
+#[derive(Args)]
+pub struct McpAddArgs {
+    name: String,
+    #[arg(
+        long,
+        help = "stdio | streamable_http | sse (auto-inferred if omitted)"
+    )]
+    transport: Option<String>,
+    #[arg(long, help = "Executable for stdio transport")]
+    command: Option<String>,
+    #[arg(long, value_delimiter = ',', help = "Comma-separated args for stdio")]
+    args: Vec<String>,
+    #[arg(long = "env", help = "Environment variable KEY=VALUE (repeatable)")]
+    envs: Vec<String>,
+    #[arg(long, help = "Endpoint URL for streamable_http or sse")]
+    url: Option<String>,
+    #[arg(long = "header", help = "HTTP header 'Key: Value' (repeatable)")]
+    headers: Vec<String>,
+    #[arg(
+        long,
+        help = "Shortcut to set 'Authorization: Bearer ${ENV_VAR}' header"
+    )]
+    bearer_env: Option<String>,
+    #[arg(long, help = "Auto-approve all tool calls from this server")]
+    trusted: bool,
+    #[arg(
+        long = "trust-tool",
+        help = "Auto-approve matching tool name/glob (repeatable, e.g. list_*)"
+    )]
+    trust_tools: Vec<String>,
+    #[arg(
+        long = "allow-tool",
+        help = "Only expose matching tool name/glob (repeatable)"
+    )]
+    allow_tools: Vec<String>,
+    #[arg(long = "deny-tool", help = "Hide matching tool name/glob (repeatable)")]
+    deny_tools: Vec<String>,
+    #[arg(long, default_value_t = 30, help = "Request timeout in seconds")]
+    timeout: u64,
+    #[arg(long, help = "Add server in disabled state")]
+    disabled: bool,
+    #[arg(
+        last = true,
+        help = "Trailing command and args for stdio: -- <cmd> <arg1> <arg2>"
+    )]
+    cmd_tail: Vec<String>,
+}
+
 pub async fn run(cmd: McpCmd) -> i32 {
     match cmd {
         McpCmd::Serve {} => tuiai_server::mcp::run_stdio().await,
@@ -93,39 +96,7 @@ pub async fn run(cmd: McpCmd) -> i32 {
             show(&name);
             0
         }
-        McpCmd::Add {
-            name,
-            transport,
-            command,
-            args,
-            envs,
-            url,
-            headers,
-            bearer_env,
-            trusted,
-            trust_tools,
-            allow_tools,
-            deny_tools,
-            timeout,
-            disabled,
-            cmd_tail,
-        } => add(
-            name,
-            transport,
-            command,
-            args,
-            envs,
-            url,
-            headers,
-            bearer_env,
-            trusted,
-            trust_tools,
-            allow_tools,
-            deny_tools,
-            timeout,
-            disabled,
-            cmd_tail,
-        ),
+        McpCmd::Add(opts) => add(*opts),
         McpCmd::Remove { name } => remove(&name),
         McpCmd::Enable { name } => set_enabled(&name, true),
         McpCmd::Disable { name } => set_enabled(&name, false),
@@ -164,8 +135,8 @@ fn list() {
         return;
     }
     println!(
-        "{:<2} {:<16} {:<16} {:<7} {:<8} {}",
-        "", "NAME", "TRANSPORT", "STATE", "TRUST", "TARGET"
+        "{:<2} {:<16} {:<16} {:<7} {:<8} TARGET",
+        "", "NAME", "TRANSPORT", "STATE", "TRUST"
     );
     for (name, scfg) in &cfg.mcp_servers {
         let mark = if scfg.enabled { "*" } else { " " };
@@ -205,24 +176,24 @@ fn show(name: &str) {
     println!("{}", serde_json::to_string_pretty(&masked).unwrap());
 }
 
-#[allow(clippy::too_many_arguments)]
-fn add(
-    name: String,
-    transport: Option<String>,
-    command: Option<String>,
-    args: Vec<String>,
-    envs: Vec<String>,
-    url: Option<String>,
-    headers: Vec<String>,
-    bearer_env: Option<String>,
-    trusted: bool,
-    trust_tools: Vec<String>,
-    allow_tools: Vec<String>,
-    deny_tools: Vec<String>,
-    timeout: u64,
-    disabled: bool,
-    cmd_tail: Vec<String>,
-) -> i32 {
+fn add(opts: McpAddArgs) -> i32 {
+    let McpAddArgs {
+        name,
+        transport,
+        command,
+        args,
+        envs,
+        url,
+        headers,
+        bearer_env,
+        trusted,
+        trust_tools,
+        allow_tools,
+        deny_tools,
+        timeout,
+        disabled,
+        cmd_tail,
+    } = opts;
     let mut scfg = McpServerConfig {
         enabled: !disabled,
         trusted,
