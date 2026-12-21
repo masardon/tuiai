@@ -1901,7 +1901,10 @@ mod tests {
                 .map(|h| h.command)
                 .collect::<Vec<_>>()
         };
-        assert!(slash_suggestions("/").len() > 10, "bare slash lists all commands");
+        assert!(
+            slash_suggestions("/").len() > 10,
+            "bare slash lists all commands"
+        );
         assert_eq!(cmds("/he"), vec!["/help"]);
         assert_eq!(cmds("/help"), Vec::<&str>::new(), "fully typed hides popup");
         assert_eq!(cmds("/s").len(), 3, "/s matches sessions, skills, sidebar");

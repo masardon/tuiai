@@ -1245,7 +1245,10 @@ mod suggest_tests {
 
         handle_key(&mut app, special(KeyCode::Tab)).await;
         assert_eq!(app.input.text, "/skills ", "Tab completes selected command");
-        assert_eq!(app.suggest, None, "popup hides once a space follows the command");
+        assert_eq!(
+            app.suggest, None,
+            "popup hides once a space follows the command"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }

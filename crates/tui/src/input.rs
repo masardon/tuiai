@@ -421,7 +421,10 @@ mod tests {
         let mut inp = Input::new();
         assert_eq!(inp.wrapped_lines(10), vec!["".to_string()]);
         inp.set_text("hello\nwor");
-        assert_eq!(inp.wrapped_lines(10), vec!["hello".to_string(), "wor".to_string()]);
+        assert_eq!(
+            inp.wrapped_lines(10),
+            vec!["hello".to_string(), "wor".to_string()]
+        );
         inp.set_text("0123456789AB");
         assert_eq!(
             inp.wrapped_lines(10),
@@ -453,7 +456,11 @@ mod tests {
             inp.set_text(text);
             for w in [1u16, 3, 7, 40] {
                 let lines = inp.wrapped_lines(w);
-                assert_eq!(lines.len() as u16, inp.rows(w), "rows vs lines for {text:?} w={w}");
+                assert_eq!(
+                    lines.len() as u16,
+                    inp.rows(w),
+                    "rows vs lines for {text:?} w={w}"
+                );
                 for l in &lines {
                     assert!(l.chars().count() <= w as usize, "line too long: {l:?}");
                 }
