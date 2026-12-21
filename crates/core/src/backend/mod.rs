@@ -25,6 +25,7 @@ pub struct ToolCallReq {
     pub id: String,
     pub name: String,
     pub arguments: String,
+    pub thought_signature: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -106,6 +107,10 @@ pub enum StreamEvent {
     ToolCallDelta {
         index: usize,
         json: String,
+    },
+    ToolCallSignature {
+        index: usize,
+        signature: String,
     },
     Usage {
         input: u64,
@@ -244,6 +249,7 @@ impl Provider {
                 prof.base_url.clone(),
                 prof.model.clone(),
                 prof.api_key.clone(),
+                prof.reasoning_effort.clone(),
                 client,
                 cfg.retries,
                 cfg.retry_delay_ms,

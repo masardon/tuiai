@@ -138,7 +138,7 @@ fn backend_preset_add_list_use_remove() {
         cfg["backends"]["gem"]["base_url"],
         "https://generativelanguage.googleapis.com"
     );
-    assert_eq!(cfg["backends"]["gem"]["model"], "gemini-2.5-flash");
+    assert_eq!(cfg["backends"]["gem"]["model"], "gemini-3.8-flash");
 
     let out = run_cli(&dir, &["backend", "list"]);
     let text = String::from_utf8_lossy(&out.stdout);

@@ -309,6 +309,22 @@ async fn gemini_function_call_forces_tool_use() {
 }
 
 #[tokio::test]
+async fn gemini_captures_thought_signature_on_function_call() {
+    let body = chunked(&[
+        r#"data: {"candidates":[{"content":{"parts":[{"functionCall":{"id":"fc_9","name":"read_file","args":{"path":"lib.rs"}},"thoughtSignature":"opaque_sig_99"}]}}]}"#,
+        r#"data: {"candidates":[{"content":{"parts":[]},"finishReason":"STOP"}]}"#,
+    ]);
+    let base = mock_server(vec![sse_response(&body)]).await;
+    let provider = gemini_provider(base);
+    let rx = provider.chat_stream(ChatRequest::default()).await.unwrap();
+    let events = collect(rx).await;
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Ok(StreamEvent::ToolCallSignature { index: 0, signature }) if signature == "opaque_sig_99"
+    )));
+}
+
+#[tokio::test]
 async fn gemini_blocked_prompt_is_an_error() {
     let body = chunked(&[r#"data: {"promptFeedback":{"blockReason":"SAFETY"}}"#]);
     let base = mock_server(vec![sse_response(&body)]).await;
@@ -339,8 +355,10 @@ async fn magnitude_streams_text_and_tool_calls_over_openai_compat() {
         "data: [DONE]",
     ]);
     let base = mock_server(vec![sse_response(&body)]).await;
-    let mut cfg = tuiai_core::config::Config::default();
-    cfg.backend = "magnitude".into();
+    let mut cfg = tuiai_core::config::Config {
+        backend: "magnitude".into(),
+        ..Default::default()
+    };
     cfg.upsert_backend(
         "magnitude",
         tuiai_core::config::BackendProfile {

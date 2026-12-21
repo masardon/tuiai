@@ -13,6 +13,7 @@ pub struct GeminiProvider {
     pub base_url: String,
     pub model: String,
     pub api_key: String,
+    pub reasoning_effort: Option<String>,
     pub client: reqwest::Client,
     pub cfg_retries: u32,
     pub cfg_retry_delay_ms: u64,
@@ -29,6 +30,7 @@ impl GeminiProvider {
         base_url: String,
         model: String,
         api_key: String,
+        reasoning_effort: Option<String>,
         client: reqwest::Client,
         cfg_retries: u32,
         cfg_retry_delay_ms: u64,
@@ -42,6 +44,7 @@ impl GeminiProvider {
             base_url,
             model,
             api_key,
+            reasoning_effort,
             client,
             cfg_retries,
             cfg_retry_delay_ms,
@@ -94,13 +97,17 @@ impl GeminiProvider {
                         tool_names.insert(call.id.clone(), call.name.clone());
                         let args: Value =
                             serde_json::from_str(&call.arguments).unwrap_or_else(|_| json!({}));
-                        parts.push(json!({
+                        let mut part = json!({
                             "functionCall": {
                                 "name": call.name,
                                 "args": args,
                                 "id": call.id
                             }
-                        }));
+                        });
+                        if let Some(sig) = &call.thought_signature {
+                            part["thoughtSignature"] = Value::String(sig.clone());
+                        }
+                        parts.push(part);
                     }
                     if !parts.is_empty() {
                         contents.push(json!({"role": "model", "parts": parts}));
@@ -115,12 +122,14 @@ impl GeminiProvider {
                         .unwrap_or_else(|| "tool".to_string());
                     let response: Value =
                         serde_json::from_str(&msg.content).unwrap_or_else(|_| json!(msg.content));
-                    let part = json!({
-                        "functionResponse": {
-                            "name": name,
-                            "response": {"result": response}
-                        }
+                    let mut fr = json!({
+                        "name": name,
+                        "response": {"result": response}
                     });
+                    if let Some(id) = msg.tool_call_id.as_deref().filter(|s| !s.is_empty()) {
+                        fr["id"] = Value::String(id.to_string());
+                    }
+                    let part = json!({ "functionResponse": fr });
                     if let Some(last) = contents.last_mut() {
                         if last.get("role").and_then(|r| r.as_str()) == Some("function") {
                             if let Some(parts) =
@@ -144,10 +153,18 @@ impl GeminiProvider {
             .max_tokens
             .or(self.max_tokens)
             .unwrap_or(self.global_max_tokens);
-        body["generationConfig"] = json!({
+        let mut gen_cfg = json!({
             "temperature": req.temperature.unwrap_or(self.temperature),
             "maxOutputTokens": max
         });
+        if let Some(level) = self
+            .reasoning_effort
+            .as_deref()
+            .and_then(map_thinking_level)
+        {
+            gen_cfg["thinkingConfig"] = json!({ "thinkingLevel": level });
+        }
+        body["generationConfig"] = gen_cfg;
         if !req.tools.is_empty() {
             let decls: Vec<Value> = req
                 .tools
@@ -374,6 +391,18 @@ async fn pump_gemini(
                                     json: args.to_string(),
                                 }))
                                 .await;
+                            if let Some(sig) = part
+                                .get("thoughtSignature")
+                                .and_then(|s| s.as_str())
+                                .filter(|s| !s.is_empty())
+                            {
+                                let _ = tx
+                                    .send(Ok(StreamEvent::ToolCallSignature {
+                                        index,
+                                        signature: sig.to_string(),
+                                    }))
+                                    .await;
+                            }
                         }
                     }
                 }
@@ -401,6 +430,15 @@ async fn pump_gemini(
     }
 }
 
+fn map_thinking_level(effort: &str) -> Option<&'static str> {
+    match effort.trim().to_ascii_lowercase().as_str() {
+        "low" => Some("LOW"),
+        "medium" | "med" => Some("MEDIUM"),
+        "high" | "xhigh" | "extra" => Some("HIGH"),
+        _ => None,
+    }
+}
+
 fn map_finish(reason: &str) -> FinishReason {
     match reason {
         "STOP" => FinishReason::Stop,
@@ -423,5 +461,57 @@ fn clean_schema(value: &Value) -> Value {
         }
         Value::Array(items) => Value::Array(items.iter().map(clean_schema).collect()),
         other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_body_echoes_thought_signature_id_and_thinking_level() {
+        let p = GeminiProvider::new(
+            "gem".into(),
+            "https://generativelanguage.googleapis.com".into(),
+            "gemini-3.8-flash".into(),
+            "k".into(),
+            Some("high".into()),
+            build_client(),
+            1,
+            10,
+            30,
+            None,
+            4096,
+            0.5,
+        );
+        let req = ChatRequest {
+            messages: vec![
+                ChatMessage::user("hi"),
+                ChatMessage::assistant(
+                    "",
+                    vec![ToolCallReq {
+                        id: "fc_1".into(),
+                        name: "read_file".into(),
+                        arguments: r#"{"path":"a.rs"}"#.into(),
+                        thought_signature: Some("sig_abc123".into()),
+                    }],
+                ),
+                ChatMessage::tool("fc_1", r#"{"ok":true}"#),
+            ],
+            ..Default::default()
+        };
+        let body = p.build_body(&req);
+        assert_eq!(
+            body.pointer("/generationConfig/thinkingConfig/thinkingLevel"),
+            Some(&json!("HIGH"))
+        );
+        assert_eq!(
+            body.pointer("/contents/1/parts/0/thoughtSignature"),
+            Some(&json!("sig_abc123"))
+        );
+        assert_eq!(
+            body.pointer("/contents/2/parts/0/functionResponse/id"),
+            Some(&json!("fc_1"))
+        );
     }
 }

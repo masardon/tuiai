@@ -327,7 +327,7 @@ Free-tier presets: `gemini`, `groq`, `openrouter`, `mistral`, `nara`, `zai`, `sa
 | `zai` | `https://api.z.ai/api/paas/v4` | `glm-4.7-flash` | GLM Flash models are $0 |
 | `groq` | `https://api.groq.com/openai/v1` | `openai/gpt-oss-120b` | open-weight models, phone verification |
 | `openrouter` | `https://openrouter.ai/api/v1` | `google/gemma-4-31b-it:free` | rotating `:free` models, 50 req/day |
-| `gemini` | `https://generativelanguage.googleapis.com` | `gemini-2.5-flash` | Flash / Flash-Lite |
+| `gemini` | `https://generativelanguage.googleapis.com` | `gemini-3.8-flash` | Flash / Flash-Lite |
 | `mistral` | `https://api.mistral.ai/v1` | `mistral-large-latest` | free mode, evaluation/prototyping |
 | `sambanova` | `https://api.sambanova.ai/v1` | `gpt-oss-120b` | rate-limited free tier, no card |
 | `scaleway` | `https://api.scaleway.ai/v1` | `gpt-oss-120b` | 1M free tokens, EU provider |
