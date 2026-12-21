@@ -153,7 +153,10 @@ async fn event_loop(
                             Popup::OllamaModels { .. }
                             | Popup::OllamaTags { .. }
                             | Popup::MagnitudeModels { .. } => {}
-                            _ => app.input.insert_str(&normalized),
+                            _ => {
+                                app.input.insert_str(&normalized);
+                                refresh_suggest(&mut app);
+                            }
                         }
                     }
                     _ => {}
@@ -887,15 +890,31 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             KeyCode::Char('d') | KeyCode::Char('D') => return true,
             _ => {}
         }
+        refresh_suggest(app);
         return false;
     }
 
     match key.code {
         KeyCode::Enter => {
-            let text = app.input.text.trim().to_string();
-            app.input_history.push(app.input.text.clone());
+            let mut text = app.input.text.trim().to_string();
+            let mut completed = false;
+            if let Some(sel) = app.suggest {
+                let items = crate::app::slash_suggestions(&app.input.text);
+                if let Some(item) = items.get(sel.min(items.len().saturating_sub(1))) {
+                    if text != item.command {
+                        text = item.command.to_string();
+                        completed = true;
+                    }
+                }
+            }
+            app.input_history.push(if completed {
+                text.clone()
+            } else {
+                app.input.text.clone()
+            });
             app.history_idx = None;
             app.input.clear();
+            app.suggest = None;
             if text.is_empty() {
                 return false;
             }
@@ -905,6 +924,15 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                 app.start_turn(&text).await;
             }
             app.follow_bottom();
+        }
+        KeyCode::Tab => {
+            if let Some(sel) = app.suggest {
+                let items = crate::app::slash_suggestions(&app.input.text);
+                if let Some(item) = items.get(sel.min(items.len().saturating_sub(1))) {
+                    app.input.set_text(format!("{} ", item.command));
+                    app.suggest = None;
+                }
+            }
         }
         KeyCode::Char(c) => app.input.insert_char(c),
         KeyCode::Backspace => {
@@ -916,14 +944,21 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
         KeyCode::Home => app.input.home(),
         KeyCode::End => app.input.end(),
         KeyCode::Up => {
-            if app.input.is_single_line() {
+            if let Some(sel) = app.suggest {
+                app.suggest = Some(sel.saturating_sub(1));
+            } else if app.input.is_single_line() {
                 history_up(app);
             } else {
                 app.input.move_up();
             }
         }
         KeyCode::Down => {
-            if app.input.is_single_line() {
+            if let Some(sel) = app.suggest {
+                let max = crate::app::slash_suggestions(&app.input.text)
+                    .len()
+                    .saturating_sub(1);
+                app.suggest = Some((sel + 1).min(max));
+            } else if app.input.is_single_line() {
                 history_down(app);
             } else {
                 app.input.move_down();
@@ -943,10 +978,29 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
         }
         KeyCode::PageUp => app.page_up(20),
         KeyCode::PageDown => app.page_down(20),
-        KeyCode::Esc => app.popup = Popup::None,
+        KeyCode::Esc => {
+            if app.suggest.is_some() {
+                app.suggest = None;
+                return false;
+            }
+            app.popup = Popup::None;
+        }
         _ => {}
     }
+
+    refresh_suggest(app);
     false
+}
+
+/// Show/refresh the "/" autocomplete for the current input text, clamping
+/// the remembered selection to the new match list.
+fn refresh_suggest(app: &mut App) {
+    let items = crate::app::slash_suggestions(&app.input.text);
+    app.suggest = if items.is_empty() {
+        None
+    } else {
+        Some(app.suggest.unwrap_or(0).min(items.len() - 1))
+    };
 }
 
 fn history_up(app: &mut App) {
@@ -1120,6 +1174,127 @@ mod tests {
             transcript.contains("queued #1"),
             "queue notice shown: {transcript}"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod suggest_tests {
+    use crate::app::App;
+    use crate::handle_key;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    static GLOBAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn key(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
+    }
+
+    fn special(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[allow(clippy::field_reassign_with_default)]
+    fn mock_app() -> App {
+        let mut cfg = tuiai_core::config::Config::default();
+        cfg.backend = "mock".into();
+        cfg.backends.insert(
+            "mock".into(),
+            tuiai_core::config::BackendProfile {
+                base_url: "http://127.0.0.1:1".into(),
+                model: "m".into(),
+                api_key: String::new(),
+                kind: Some("openai".into()),
+                reasoning_effort: None,
+                max_tokens: None,
+            },
+        );
+        App::new(cfg)
+    }
+
+    async fn type_text(app: &mut App, text: &str) {
+        for c in text.chars() {
+            handle_key(app, key(c)).await;
+        }
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn slash_autocomplete_navigates_and_tabs() {
+        let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("tuiai-tui-sg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+        let mut app = mock_app();
+        type_text(&mut app, "/s").await;
+        assert!(app.suggest.is_some(), "suggestions appear for /s");
+        assert_eq!(
+            crate::app::slash_suggestions(&app.input.text).len(),
+            3,
+            "/s matches sessions, skills, sidebar"
+        );
+
+        handle_key(&mut app, special(KeyCode::Down)).await;
+        assert_eq!(app.suggest, Some(1));
+        handle_key(&mut app, special(KeyCode::Down)).await;
+        assert_eq!(app.suggest, Some(2));
+        handle_key(&mut app, special(KeyCode::Up)).await;
+        assert_eq!(app.suggest, Some(1));
+
+        handle_key(&mut app, special(KeyCode::Tab)).await;
+        assert_eq!(app.input.text, "/skills ", "Tab completes selected command");
+        assert_eq!(app.suggest, None, "popup hides once a space follows the command");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn enter_completes_and_runs_command() {
+        let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("tuiai-tui-sg2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+        let mut app = mock_app();
+        assert!(!app.transcript.is_empty(), "banner present before /clear");
+        type_text(&mut app, "/cl").await;
+        assert!(app.suggest.is_some());
+
+        handle_key(&mut app, special(KeyCode::Enter)).await;
+        assert!(app.input.text.is_empty(), "input cleared after submit");
+        assert!(app.transcript.is_empty(), "/clear ran via completion");
+        assert_eq!(
+            app.input_history.last().map(|s| s.as_str()),
+            Some("/clear"),
+            "completed command is what lands in history"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn esc_dismisses_and_editing_reactivates() {
+        let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("tuiai-tui-sg3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+        let mut app = mock_app();
+        type_text(&mut app, "/he").await;
+        assert!(app.suggest.is_some());
+        handle_key(&mut app, special(KeyCode::Esc)).await;
+        assert_eq!(app.suggest, None, "Esc dismisses the popup");
+
+        handle_key(&mut app, special(KeyCode::Backspace)).await;
+        assert_eq!(app.input.text, "/h");
+        assert!(app.suggest.is_some(), "editing reactivates suggestions");
+
         std::fs::remove_dir_all(&dir).ok();
     }
 }

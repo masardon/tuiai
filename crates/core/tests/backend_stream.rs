@@ -330,6 +330,7 @@ async fn gemini_list_models_filters_generate_content() {
 }
 
 #[tokio::test]
+#[allow(clippy::field_reassign_with_default)]
 async fn magnitude_streams_text_and_tool_calls_over_openai_compat() {
     let body = chunked(&[
         r#"data: {"choices":[{"delta":{"content":"Hi "}}]}"#,

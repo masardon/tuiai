@@ -32,6 +32,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_input(f, app, chunks[1]);
     draw_status(f, app, chunks[2]);
 
+    if let (Popup::None, Some(sel)) = (&app.popup, app.suggest) {
+        let items = crate::app::slash_suggestions(&app.input.text);
+        if !items.is_empty() {
+            draw_suggestions(f, chunks[1], &items, sel.min(items.len() - 1));
+        }
+    }
+
     match &app.popup {
         Popup::Help { selected } => draw_help(f, f.area(), *selected),
         Popup::Backends {
@@ -393,12 +400,21 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
     let visible_h = area.height.saturating_sub(2);
     let (cx, cy) = app.input.cursor_pos(inner_w);
     let skip = app.input.scroll_to_cursor(inner_w, visible_h);
-    let para = Paragraph::new(app.input.text.clone())
+    // Render pre-wrapped rows (same rules as cursor_pos/rows) instead of
+    // ratatui's Wrap: Wrap word-breaks while the cursor math hard-breaks,
+    // so the drawn rows and the cursor position used to drift apart and
+    // multiline text looked stacked/clipped.
+    let lines: Vec<Line> = app
+        .input
+        .wrapped_lines(inner_w)
+        .into_iter()
+        .map(Line::raw)
+        .collect();
+    let para = Paragraph::new(lines)
         .block(Block::default().borders(Borders::ALL).title(Span::styled(
             " input (Enter ⏎ · Ctrl+J newline · ↑↓ history · paste multi-line) ",
             Style::default().fg(Color::DarkGray),
         )))
-        .wrap(Wrap { trim: false })
         .scroll((skip, 0));
     f.render_widget(para, area);
     if let Popup::None = app.popup {
@@ -406,6 +422,62 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
         let ly = (area.y + 1 + cy - skip).min(area.bottom().saturating_sub(1));
         f.set_cursor_position((lx, ly));
     }
+}
+
+fn draw_suggestions(
+    f: &mut Frame,
+    input_area: Rect,
+    items: &[&crate::app::HelpItem],
+    selected: usize,
+) {
+    let vis = items.len().min(8);
+    let h = (vis + 2) as u16;
+    let w = 48u16.min(input_area.width);
+    let rect = Rect {
+        x: input_area.x,
+        y: input_area.y.saturating_sub(h),
+        width: w,
+        height: h,
+    };
+    f.render_widget(Clear, rect);
+    let desc_budget = (w.saturating_sub(2)).saturating_sub(11) as usize;
+    let rows: Vec<ListItem> = items
+        .iter()
+        .map(|it| {
+            let desc: String = it.desc.chars().take(desc_budget).collect();
+            ListItem::new(Line::from(vec![
+                Span::styled(
+                    format!("{:<10}", it.command),
+                    Style::default().add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(desc, Style::default().fg(Color::DarkGray)),
+            ]))
+        })
+        .collect();
+    let mut state = ListState::default();
+    state.select(Some(selected));
+    let list = List::new(rows)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(Span::styled(
+                    " commands ",
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ))
+                .title_bottom(Span::styled(
+                    " Tab complete · ↑↓ select · Enter run ",
+                    Style::default().fg(Color::DarkGray),
+                ))
+                .border_style(Style::default().fg(Color::DarkGray)),
+        )
+        .highlight_style(
+            Style::default()
+                .bg(Color::DarkGray)
+                .add_modifier(Modifier::BOLD),
+        );
+    f.render_stateful_widget(list, rect, &mut state);
 }
 
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {

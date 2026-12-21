@@ -310,6 +310,23 @@ pub const HELP_ITEMS: &[HelpItem] = &[
     },
 ];
 
+/// Commands matching the current input for the "/" autocomplete popup.
+/// Suggestions only appear while typing the command word itself: no spaces,
+/// no newlines, and not already fully typed.
+pub fn slash_suggestions(text: &str) -> Vec<&'static HelpItem> {
+    if !text.starts_with('/') || text.contains(char::is_whitespace) {
+        return vec![];
+    }
+    let matches: Vec<&HelpItem> = HELP_ITEMS
+        .iter()
+        .filter(|h| h.command.starts_with(text))
+        .collect();
+    if matches.len() == 1 && matches[0].command == text {
+        return vec![];
+    }
+    matches
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct BackendForm {
     pub name: String,
@@ -424,6 +441,8 @@ pub struct App {
     pub input: crate::input::Input,
     pub input_history: Vec<String>,
     pub history_idx: Option<usize>,
+    /// Selected row of the "/" command autocomplete, when visible.
+    pub suggest: Option<usize>,
     pub scroll: u16,
     pub follow: bool,
     pub popup: Popup,
@@ -497,6 +516,7 @@ impl App {
             input: crate::input::Input::new(),
             input_history: vec![],
             history_idx: None,
+            suggest: None,
             scroll: 0,
             follow: true,
             popup: Popup::None,
@@ -1871,6 +1891,24 @@ mod tests {
         assert!(HELP_ITEMS
             .iter()
             .any(|h| h.command == "/backend" && !h.prefill));
+    }
+
+    #[test]
+    fn slash_suggestions_filter_and_hide() {
+        let cmds = |text: &str| {
+            slash_suggestions(text)
+                .into_iter()
+                .map(|h| h.command)
+                .collect::<Vec<_>>()
+        };
+        assert!(slash_suggestions("/").len() > 10, "bare slash lists all commands");
+        assert_eq!(cmds("/he"), vec!["/help"]);
+        assert_eq!(cmds("/help"), Vec::<&str>::new(), "fully typed hides popup");
+        assert_eq!(cmds("/s").len(), 3, "/s matches sessions, skills, sidebar");
+        assert_eq!(cmds("hello"), Vec::<&str>::new());
+        assert_eq!(cmds("/new title"), Vec::<&str>::new(), "args hide popup");
+        assert_eq!(cmds("/new\nx"), Vec::<&str>::new(), "multiline hides popup");
+        assert_eq!(cmds("/zzz"), Vec::<&str>::new());
     }
 
     #[test]

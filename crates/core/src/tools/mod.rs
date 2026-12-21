@@ -361,10 +361,8 @@ fn normalize_lexical(path: &Path) -> PathBuf {
         match comp {
             Component::CurDir => {}
             Component::ParentDir => {
-                if !out.pop() {
-                    if !path.is_absolute() {
-                        out.push(comp);
-                    }
+                if !out.pop() && !path.is_absolute() {
+                    out.push(comp);
                 }
             }
             c => out.push(c),

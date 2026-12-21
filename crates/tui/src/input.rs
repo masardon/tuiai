@@ -230,22 +230,34 @@ impl Input {
     }
 
     pub fn rows(&self, inner_w: u16) -> u16 {
+        self.wrapped_lines(inner_w).len() as u16
+    }
+
+    /// Hard-wrap the text into visual rows using the same rules as
+    /// `rows()`/`cursor_pos()`: one char per cell, break at `inner_w`,
+    /// explicit '\n' always breaks. Rendering these lines without ratatui's
+    /// `Wrap` (which word-wraps) keeps the drawn text and the cursor math
+    /// in lock-step.
+    pub fn wrapped_lines(&self, inner_w: u16) -> Vec<String> {
         let w = inner_w.max(1) as usize;
-        let mut rows = 1usize;
-        let mut x = 0usize;
+        let mut out: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        let mut cur_len = 0usize;
         for c in self.text.chars() {
             if c == '\n' {
-                rows += 1;
-                x = 0;
+                out.push(std::mem::take(&mut cur));
+                cur_len = 0;
             } else {
-                if x == w {
-                    rows += 1;
-                    x = 0;
+                if cur_len == w {
+                    out.push(std::mem::take(&mut cur));
+                    cur_len = 0;
                 }
-                x += 1;
+                cur.push(c);
+                cur_len += 1;
             }
         }
-        rows as u16
+        out.push(cur);
+        out
     }
 
     pub fn scroll_to_cursor(&self, inner_w: u16, visible_h: u16) -> u16 {
@@ -402,6 +414,51 @@ mod tests {
         assert_eq!(inp.rows(80), 10);
         inp.set_text("");
         assert_eq!(inp.rows(10), 1);
+    }
+
+    #[test]
+    fn wrapped_lines_match_rows_and_content() {
+        let mut inp = Input::new();
+        assert_eq!(inp.wrapped_lines(10), vec!["".to_string()]);
+        inp.set_text("hello\nwor");
+        assert_eq!(inp.wrapped_lines(10), vec!["hello".to_string(), "wor".to_string()]);
+        inp.set_text("0123456789AB");
+        assert_eq!(
+            inp.wrapped_lines(10),
+            vec!["0123456789".to_string(), "AB".to_string()]
+        );
+        inp.set_text("a\nb\nc");
+        assert_eq!(
+            inp.wrapped_lines(80),
+            vec!["a".to_string(), "b".to_string(), "c".to_string()]
+        );
+        inp.set_text("hello\n");
+        assert_eq!(
+            inp.wrapped_lines(10),
+            vec!["hello".to_string(), "".to_string()]
+        );
+    }
+
+    #[test]
+    fn wrapped_lines_rows_stay_consistent() {
+        let cases = [
+            "",
+            "one two three four five six seven eight",
+            "a\nbb\nccc\ndddd",
+            "0123456789ABCDEF",
+            "x y z \n\n tail",
+        ];
+        for text in cases {
+            let mut inp = Input::new();
+            inp.set_text(text);
+            for w in [1u16, 3, 7, 40] {
+                let lines = inp.wrapped_lines(w);
+                assert_eq!(lines.len() as u16, inp.rows(w), "rows vs lines for {text:?} w={w}");
+                for l in &lines {
+                    assert!(l.chars().count() <= w as usize, "line too long: {l:?}");
+                }
+            }
+        }
     }
 
     #[test]
