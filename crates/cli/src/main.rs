@@ -1,5 +1,6 @@
 mod backend_cmd;
 mod import_cmd;
+mod mcp_cmd;
 mod run_cmd;
 mod session_cmd;
 mod skills_cmd;
@@ -43,7 +44,10 @@ enum Command {
         #[arg(long)]
         token: Option<String>,
     },
-    Mcp {},
+    Mcp {
+        #[command(subcommand)]
+        cmd: Option<mcp_cmd::McpCmd>,
+    },
     Ollama {
         #[command(subcommand)]
         cmd: OllamaCmd,
@@ -244,8 +248,11 @@ async fn async_main(cli: Cli) {
                 std::process::exit(1);
             }
         }
-        Some(Command::Mcp {}) => {
-            let code = tuiai_server::mcp::run_stdio().await;
+        Some(Command::Mcp { cmd }) => {
+            let code = match cmd {
+                None => tuiai_server::mcp::run_stdio().await,
+                Some(sub) => mcp_cmd::run(sub).await,
+            };
             std::process::exit(code);
         }
         Some(Command::Ollama { cmd }) => {
@@ -510,6 +517,12 @@ async fn config_cmd(cmd: ConfigCmd) {
                         serde_json::json!(tuiai_core::util::mask_key(
                             v.as_str().unwrap_or_default()
                         ))
+                    } else if key.starts_with("mcp_servers.")
+                        && (key.contains(".headers.") || key.contains(".env."))
+                    {
+                        serde_json::json!(mcp_cmd::mask_secret_value(
+                            v.as_str().unwrap_or_default()
+                        ))
                     } else {
                         v
                     };
@@ -567,6 +580,24 @@ fn mask_config(cfg: &tuiai_core::config::Config) -> serde_json::Value {
             if let Some(k) = prof.get("api_key").and_then(|k| k.as_str()) {
                 let masked = tuiai_core::util::mask_key(k);
                 prof["api_key"] = serde_json::json!(masked);
+            }
+        }
+    }
+    if let Some(servers) = v.get_mut("mcp_servers").and_then(|m| m.as_object_mut()) {
+        for scfg in servers.values_mut() {
+            if let Some(headers) = scfg.get_mut("headers").and_then(|h| h.as_object_mut()) {
+                for val in headers.values_mut() {
+                    if let Some(s) = val.as_str() {
+                        *val = serde_json::json!(mcp_cmd::mask_secret_value(s));
+                    }
+                }
+            }
+            if let Some(env) = scfg.get_mut("env").and_then(|e| e.as_object_mut()) {
+                for val in env.values_mut() {
+                    if let Some(s) = val.as_str() {
+                        *val = serde_json::json!(mcp_cmd::mask_secret_value(s));
+                    }
+                }
             }
         }
     }

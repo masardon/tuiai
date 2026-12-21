@@ -269,6 +269,11 @@ pub const HELP_ITEMS: &[HelpItem] = &[
         prefill: false,
     },
     HelpItem {
+        command: "/mcp",
+        desc: "external MCP servers (list/reload/enable/disable)",
+        prefill: false,
+    },
+    HelpItem {
         command: "/build",
         desc: "write mode on (Ctrl+T)",
         prefill: false,
@@ -296,6 +301,21 @@ pub const HELP_ITEMS: &[HelpItem] = &[
     HelpItem {
         command: "/sidebar",
         desc: "toggle todo/info panel (F2)",
+        prefill: false,
+    },
+    HelpItem {
+        command: "/copy",
+        desc: "copy last reply (all | input) · Ctrl+Y",
+        prefill: false,
+    },
+    HelpItem {
+        command: "/paste",
+        desc: "paste clipboard into input · Ctrl+V",
+        prefill: false,
+    },
+    HelpItem {
+        command: "/mouse",
+        desc: "toggle mouse capture (for terminal drag-select)",
         prefill: false,
     },
     HelpItem {
@@ -463,6 +483,7 @@ pub struct App {
     pub totals: (u64, u64),
     pub todos: Vec<tuiai_core::protocol::TodoItem>,
     pub sidebar: bool,
+    pub mouse_capture: bool,
     pub compact_at: f64,
     pub msg_count: usize,
     pub activity: Vec<ActivityItem>,
@@ -537,6 +558,7 @@ impl App {
             totals: (0, 0),
             todos: vec![],
             sidebar,
+            mouse_capture: true,
             compact_at,
             msg_count,
             activity: vec![],
@@ -1199,7 +1221,7 @@ impl App {
         let rest = parts.get(1).copied().unwrap_or("");
         let needs_agent = !matches!(
             cmd,
-            "/help" | "/clear" | "/exit" | "/quit" | "/copy" | "/queue"
+            "/help" | "/clear" | "/exit" | "/quit" | "/copy" | "/paste" | "/mouse" | "/queue"
         );
         if needs_agent && self.agent.try_lock().is_err() {
             self.push_system("[busy — cancel running turn first with Ctrl+C]");
@@ -1301,7 +1323,21 @@ impl App {
                     )),
                 }
             }
-            "/copy" => self.copy_last_reply(),
+            "/copy" => match rest.trim() {
+                "" | "last" | "reply" => self.copy_last_reply(),
+                "input" => self.copy_input(),
+                "all" | "transcript" => self.copy_transcript(),
+                _ => self.push_notice(Level::Warn, "usage: /copy [last | all | input]"),
+            },
+            "/paste" => self.paste_from_clipboard(),
+            "/mouse" => {
+                self.mouse_capture = !self.mouse_capture;
+                self.push_system(if self.mouse_capture {
+                    "[mouse capture on — scroll wheel active; Shift+drag to select]"
+                } else {
+                    "[mouse capture off — drag directly to select & copy; /mouse to restore]"
+                });
+            }
             "/rename" => {
                 let title = rest.trim();
                 if title.is_empty() {
@@ -1430,6 +1466,97 @@ impl App {
                     }
                 }
             }
+            "/mcp" => {
+                let sub = rest.trim();
+                let mut sp = sub.splitn(2, ' ');
+                let action = sp.next().unwrap_or("");
+                let target = sp.next().unwrap_or("").trim();
+                match action {
+                    "" | "list" => {
+                        let statuses = {
+                            let agent = self.agent.lock().await;
+                            let mut mcp = agent.mcp.lock().await;
+                            mcp.sync_config(&agent.cfg).await;
+                            mcp.status_summary()
+                        };
+                        if statuses.is_empty() {
+                            self.push_system(
+                                "[no external MCP servers configured — use `tuiai mcp add`]",
+                            );
+                        } else {
+                            let mut lines = vec!["[MCP servers]".to_string()];
+                            for s in statuses {
+                                let state = if !s.enabled {
+                                    "off"
+                                } else if s.connected {
+                                    "connected"
+                                } else {
+                                    "lazy"
+                                };
+                                let err = s
+                                    .last_error
+                                    .as_deref()
+                                    .map(|e| format!(" · err: {e}"))
+                                    .unwrap_or_default();
+                                lines.push(format!(
+                                    "  {} ({}) [{state}] {} tools · {}{err}",
+                                    s.name,
+                                    s.transport.as_str(),
+                                    s.tool_count,
+                                    s.target
+                                ));
+                            }
+                            self.push_system(&lines.join("\n"));
+                        }
+                    }
+                    "reload" => {
+                        {
+                            let agent = self.agent.lock().await;
+                            let mut mcp = agent.mcp.lock().await;
+                            mcp.reset().await;
+                            mcp.sync_config(&agent.cfg).await;
+                        }
+                        self.push_system("[MCP connections reset — will reconnect on next turn]");
+                    }
+                    "enable" | "disable" => {
+                        if target.is_empty() {
+                            self.push_notice(
+                                Level::Warn,
+                                &format!("usage: /mcp {action} <server-name>"),
+                            );
+                        } else {
+                            let on = action == "enable";
+                            let found = {
+                                let mut agent = self.agent.lock().await;
+                                if let Some(scfg) = agent.cfg.mcp_servers.get_mut(target) {
+                                    scfg.enabled = on;
+                                    let _ = agent.cfg.save();
+                                    let mut mcp = agent.mcp.lock().await;
+                                    mcp.sync_config(&agent.cfg).await;
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            if found {
+                                self.push_system(&format!(
+                                    "[MCP '{target}' {}]",
+                                    if on { "enabled" } else { "disabled" }
+                                ));
+                            } else {
+                                self.push_notice(
+                                    Level::Warn,
+                                    &format!("unknown MCP server '{target}'"),
+                                );
+                            }
+                        }
+                    }
+                    _ => self.push_notice(
+                        Level::Warn,
+                        "usage: /mcp [list | reload | enable <name> | disable <name>]",
+                    ),
+                }
+            }
             _ => self.push_notice(Level::Warn, &format!("unknown command {cmd} — /help")),
         }
     }
@@ -1540,8 +1667,66 @@ impl App {
         } else {
             self.push_notice(
                 Level::Warn,
-                "no clipboard tool found (tried OSC52, wl-copy, xclip, xsel)",
+                "no clipboard tool found (tried termux-clipboard-set, wl-copy, xclip, xsel, pbcopy, OSC52)",
             );
+        }
+    }
+
+    pub fn copy_input(&mut self) {
+        let text = self.input.text.clone();
+        if text.is_empty() {
+            self.push_system("[input buffer is empty]");
+        } else if copy_to_clipboard(&text) {
+            self.push_system(&format!("[copied input: {} chars]", text.len()));
+        } else {
+            self.push_notice(
+                Level::Warn,
+                "no clipboard tool found (tried termux-clipboard-set, wl-copy, xclip, xsel, pbcopy, OSC52)",
+            );
+        }
+    }
+
+    pub fn copy_transcript(&mut self) {
+        let text: String = self
+            .transcript
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if text.trim().is_empty() {
+            self.push_system("[transcript is empty]");
+        } else if copy_to_clipboard(&text) {
+            self.push_system(&format!("[copied transcript: {} chars]", text.len()));
+        } else {
+            self.push_notice(
+                Level::Warn,
+                "no clipboard tool found (tried termux-clipboard-set, wl-copy, xclip, xsel, pbcopy, OSC52)",
+            );
+        }
+    }
+
+    pub fn paste_from_clipboard(&mut self) {
+        match read_from_clipboard() {
+            Some(text) if !text.is_empty() => {
+                let normalized = normalize_paste(&text);
+                let lines = normalized.lines().count().max(1);
+                let chars = normalized.chars().count();
+                self.input.insert_str(&normalized);
+                self.push_system(&format!(
+                    "[pasted {chars} chars ({lines} line{})]",
+                    if lines == 1 { "" } else { "s" }
+                ));
+            }
+            Some(_) => self.push_system("[clipboard is empty]"),
+            None => self.push_notice(
+                Level::Warn,
+                "no clipboard reader found (tried termux-clipboard-get, wl-paste, xclip, xsel, pbpaste); try Shift+Insert or Ctrl+Shift+V",
+            ),
         }
     }
 
@@ -1774,11 +1959,16 @@ fn wrap_indent(text: &str, indent: usize, width: usize, max_lines: usize) -> Vec
     all
 }
 
+pub fn normalize_paste(data: &str) -> String {
+    data.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 fn copy_to_clipboard(text: &str) -> bool {
     if pipe_to("termux-clipboard-set", &[], text)
         || pipe_to("wl-copy", &[], text)
         || pipe_to("xclip", &["-selection", "clipboard"], text)
         || pipe_to("xsel", &["--clipboard", "--input"], text)
+        || pipe_to("pbcopy", &[], text)
     {
         return true;
     }
@@ -1788,6 +1978,29 @@ fn copy_to_clipboard(text: &str) -> bool {
     out.write_all(format!("\x1b]52;c;{encoded}\x07").as_bytes())
         .is_ok()
         && out.flush().is_ok()
+}
+
+pub fn read_from_clipboard() -> Option<String> {
+    read_from("termux-clipboard-get", &[])
+        .or_else(|| read_from("wl-paste", &["--no-newline"]))
+        .or_else(|| read_from("xclip", &["-selection", "clipboard", "-o"]))
+        .or_else(|| read_from("xsel", &["--clipboard", "--output"]))
+        .or_else(|| read_from("pbpaste", &[]))
+}
+
+fn read_from(program: &str, args: &[&str]) -> Option<String> {
+    use std::process::{Command, Stdio};
+    let out = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn pipe_to(program: &str, args: &[&str], text: &str) -> bool {
@@ -1891,6 +2104,15 @@ mod tests {
         assert!(HELP_ITEMS
             .iter()
             .any(|h| h.command == "/backend" && !h.prefill));
+        for cmd in ["/mcp", "/copy", "/paste", "/mouse"] {
+            assert!(HELP_ITEMS.iter().any(|h| h.command == cmd), "missing {cmd}");
+        }
+    }
+
+    #[test]
+    fn normalize_paste_handles_crlf_and_cr() {
+        assert_eq!(normalize_paste("a\r\nb\rc\nd"), "a\nb\nc\nd");
+        assert_eq!(normalize_paste("plain"), "plain");
     }
 
     #[test]

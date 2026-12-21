@@ -236,6 +236,22 @@ Read-only by default. For write tools:
 Write-capable calls are appended to `mcp-audit.jsonl`. The MCP client owns the
 approval UX; enable Build mode only for clients you trust.
 
+### 6.1 Outbound MCP client connections
+
+Configure external MCP servers under `mcp_servers` in `config.json` (or via
+`tuiai mcp add` / `tuiai mcp import <file>`). Transports: `stdio`,
+`streamable_http`, and `sse`.
+
+- Keep API tokens in environment variables and reference them as `${ENV_VAR}`
+  in `headers` / `env` (`--bearer-env VAR`).
+- Non-loopback HTTP/SSE servers require `https://` (`http://` is permitted only
+  for `localhost`, `127.0.0.1`, and `[::1]`).
+- Keep `trusted: false` unless you explicitly trust the remote toolset; prefer
+  narrow `trust_tools` globs (e.g. `list_*`, `get_*`) and `allow_tools` on large
+  gateways like `kbti-mcp`.
+- `.tuiai.toml` project overlays cannot configure `mcp_servers`.
+- Verify connectivity with `tuiai mcp test` and `tuiai mcp tools`.
+
 ## 7. Backups and restore
 
 ```bash

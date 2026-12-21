@@ -2,6 +2,7 @@ pub mod agent;
 pub mod audit;
 pub mod backend;
 pub mod config;
+pub mod mcp_client;
 pub mod mermaid;
 pub mod protocol;
 pub mod skills;

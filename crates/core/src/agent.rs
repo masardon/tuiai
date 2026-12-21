@@ -35,6 +35,7 @@ pub struct Agent {
     pub todos: Arc<std::sync::Mutex<Vec<crate::protocol::TodoItem>>>,
     pub depth: u8,
     pub active_subagents: Arc<std::sync::atomic::AtomicUsize>,
+    pub mcp: Arc<tokio::sync::Mutex<crate::mcp_client::McpManager>>,
 }
 
 const MAX_SUBAGENTS: usize = 4;
@@ -62,6 +63,9 @@ impl Agent {
         let provider = Provider::from_config(&cfg);
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let workspace = crate::store::workspace_root(&cwd);
+        let mcp = Arc::new(tokio::sync::Mutex::new(crate::mcp_client::McpManager::new(
+            &cfg,
+        )));
         Agent {
             build_mode: cfg.tools_enabled,
             cfg,
@@ -82,6 +86,7 @@ impl Agent {
             todos: Arc::new(std::sync::Mutex::new(vec![])),
             depth: 0,
             active_subagents: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            mcp,
         }
     }
 
@@ -169,8 +174,77 @@ impl Agent {
             .sum()
     }
 
+    fn runtime_identity(&self) -> String {
+        let os_env = if crate::util::is_termux() {
+            "Termux/Android"
+        } else if std::env::consts::OS == "macos" {
+            "macOS"
+        } else {
+            "Linux"
+        };
+        let mode = if !self.tools_enabled {
+            "no-tools"
+        } else if self.build_mode {
+            "BUILD (writes allowed, confirm-gated)"
+        } else {
+            "PLAN (read-only)"
+        };
+        let cwd = std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| ".".into());
+        let backend_name = self.provider.profile_name();
+        let backend_kind = self.provider.kind().as_str();
+        let model = self.provider.model();
+        let tools_summary = if !self.tools_enabled {
+            "Tools: disabled for this turn.".to_string()
+        } else {
+            let builtins: Vec<String> = tools::schemas(self.build_mode)
+                .into_iter()
+                .map(|t| t.name)
+                .collect();
+            let mcp_info = if let Ok(mcp) = self.mcp.try_lock() {
+                let connected: Vec<String> = mcp
+                    .status_summary()
+                    .into_iter()
+                    .filter(|s| s.connected)
+                    .map(|s| format!("{} ({} tools)", s.name, s.tool_count))
+                    .collect();
+                if connected.is_empty() {
+                    String::new()
+                } else {
+                    format!(" External MCP: {}.", connected.join(", "))
+                }
+            } else {
+                String::new()
+            };
+            format!("Built-in tools: {}.{}", builtins.join(", "), mcp_info)
+        };
+        format!(
+            "# Runtime identity\n\
+             You are running inside **TuiAi v{}** ({os_env}), an open-source terminal AI pair-programmer \
+             (surfaces: interactive TUI, `tuiai run`, `tuiai serve` HTTP API, `tuiai mcp` server & client).\n\
+             Backend: {backend_name} ({backend_kind}) · Model: {model} · Mode: {mode} · CWD: {cwd}\n\
+             Features: workspace sessions (SQLite/FTS), skills, Mermaid diagrams, `graphify` code graph, \
+             parallel `spawn_agent` subagents (Plan-only), clipboard copy/paste (`Ctrl+V`/`Ctrl+Y`), \
+             and outbound MCP client (`stdio`, `streamable_http`, `sse`).\n\
+             {tools_summary}",
+            env!("CARGO_PKG_VERSION"),
+        )
+    }
+
     fn system_messages(&self) -> Vec<ChatMessage> {
-        let mut sys = self.cfg.effective_system_prompt();
+        let mut sys = self.runtime_identity();
+        let base = if self.tools_enabled {
+            self.cfg.effective_system_prompt()
+        } else if !self.cfg.system_instruction.is_empty() {
+            self.cfg.system_instruction.clone()
+        } else {
+            self.cfg.system_prompt.clone()
+        };
+        if !base.trim().is_empty() {
+            sys.push_str("\n\n");
+            sys.push_str(&base);
+        }
         if let Some(extra) = &self.extra_system {
             if !extra.trim().is_empty() {
                 sys.push_str("\n\n# Request-specific instructions\n");
@@ -265,11 +339,31 @@ impl Agent {
             tctx.todos = self.todos.clone();
             Arc::new(tctx)
         };
-        let tool_defs = if self.tools_enabled {
+        let mut tool_defs = if self.tools_enabled {
             tools::schemas(self.build_mode)
         } else {
             vec![]
         };
+        if self.tools_enabled {
+            let (mcp_defs, mcp_warnings) = {
+                let mut mcp = self.mcp.lock().await;
+                mcp.sync_config(&self.cfg).await;
+                if mcp.has_enabled_servers() {
+                    mcp.ensure_tools().await
+                } else {
+                    (vec![], vec![])
+                }
+            };
+            for msg in mcp_warnings {
+                let _ = ev
+                    .send(AgentEvent::Notice {
+                        level: Level::Warn,
+                        message: msg,
+                    })
+                    .await;
+            }
+            tool_defs.extend(mcp_defs);
+        }
         let window = self.provider.window(&self.cfg);
         let compact_budget = (window as f64 * self.cfg.compact_at) as u64;
 
@@ -600,12 +694,20 @@ impl Agent {
         let mut results: Vec<(ToolCallReq, bool, String, Option<String>)> = vec![];
         let mut need_confirm: Vec<ToolCallReq> = vec![];
         let mut safe_calls: Vec<ToolCallReq> = vec![];
-        for c in calls {
-            let args = serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
-            if tools::is_safe_call(&c.name, &args, ctx.build_mode) {
-                safe_calls.push(c.clone());
-            } else {
-                need_confirm.push(c.clone());
+        {
+            let mcp_guard = self.mcp.lock().await;
+            for c in calls {
+                let args = serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
+                let is_safe = if mcp_guard.is_mcp_tool(&c.name) {
+                    mcp_guard.is_trusted_call(&c.name)
+                } else {
+                    tools::is_safe_call(&c.name, &args, ctx.build_mode)
+                };
+                if is_safe {
+                    safe_calls.push(c.clone());
+                } else {
+                    need_confirm.push(c.clone());
+                }
             }
         }
         let par = self.cfg.parallel_tools.max(1);
@@ -613,6 +715,7 @@ impl Agent {
         let sub_stop = self.stop.clone();
         let sub_depth = self.depth;
         let sub_active = self.active_subagents.clone();
+        let sub_mcp = self.mcp.clone();
         for (ci, chunk) in safe_calls.chunks(par).enumerate() {
             if self.stop.load(Ordering::Relaxed) {
                 for c in &safe_calls[ci * par..] {
@@ -632,11 +735,36 @@ impl Agent {
                 let cfg = sub_cfg.clone();
                 let stop = sub_stop.clone();
                 let active = sub_active.clone();
+                let mcp = sub_mcp.clone();
                 set.spawn(async move {
                     if c.name == "spawn_agent" {
                         return Agent::run_subagent_boxed(c, cfg, stop, sub_depth, active).await;
                     }
                     let args = serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
+                    let is_mcp = mcp.lock().await.is_mcp_tool(&c.name);
+                    if is_mcp {
+                        let out = mcp.lock().await.call_tool(&c.name, &args).await;
+                        let mode = if ctx.build_mode {
+                            "mcp-build"
+                        } else {
+                            "mcp-plan"
+                        };
+                        return match out {
+                            Ok((ok, text)) => {
+                                crate::audit::record(
+                                    mode,
+                                    &c.name,
+                                    if ok { "ok" } else { "error" },
+                                    &args,
+                                );
+                                (c, ok, text, None)
+                            }
+                            Err(e) => {
+                                crate::audit::record(mode, &c.name, "error", &args);
+                                (c, false, e, None)
+                            }
+                        };
+                    }
                     let res = tools::dispatch(&ctx, &c.name, &args).await;
                     match res {
                         Ok(out) => (c, true, out.text, out.changed),
@@ -698,11 +826,36 @@ impl Agent {
             if approved {
                 for c in &need_confirm {
                     let args = serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
-                    let res = tools::dispatch(ctx, &c.name, &args).await;
-                    results.push(match res {
-                        Ok(out) => (c.clone(), true, out.text, out.changed),
-                        Err(e) => (c.clone(), false, e.0, None),
-                    });
+                    let is_mcp = self.mcp.lock().await.is_mcp_tool(&c.name);
+                    if is_mcp {
+                        let out = self.mcp.lock().await.call_tool(&c.name, &args).await;
+                        let mode = if ctx.build_mode {
+                            "mcp-build"
+                        } else {
+                            "mcp-plan"
+                        };
+                        results.push(match out {
+                            Ok((ok, text)) => {
+                                crate::audit::record(
+                                    mode,
+                                    &c.name,
+                                    if ok { "ok" } else { "error" },
+                                    &args,
+                                );
+                                (c.clone(), ok, text, None)
+                            }
+                            Err(e) => {
+                                crate::audit::record(mode, &c.name, "error", &args);
+                                (c.clone(), false, e, None)
+                            }
+                        });
+                    } else {
+                        let res = tools::dispatch(ctx, &c.name, &args).await;
+                        results.push(match res {
+                            Ok(out) => (c.clone(), true, out.text, out.changed),
+                            Err(e) => (c.clone(), false, e.0, None),
+                        });
+                    }
                 }
             } else {
                 if safe_calls.is_empty() {
@@ -961,6 +1114,36 @@ async fn until_stopped(stop: &Arc<AtomicBool>) {
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_identity_reports_tuiai_version_mode_and_tools() {
+        let mut cfg = Config::default();
+        cfg.backend = "ollama".into();
+        let mut agent = Agent::new(cfg);
+        agent.tools_enabled = true;
+        agent.build_mode = false;
+        let id = agent.runtime_identity();
+        assert!(id.contains(&format!("TuiAi v{}", env!("CARGO_PKG_VERSION"))));
+        assert!(id.contains("PLAN (read-only)"));
+        assert!(id.contains("read_file"));
+        assert!(id.contains("outbound MCP client"));
+
+        agent.build_mode = true;
+        let build_id = agent.runtime_identity();
+        assert!(build_id.contains("BUILD (writes allowed, confirm-gated)"));
+        assert!(build_id.contains("write_file"));
+
+        agent.tools_enabled = false;
+        let sys = agent.system_messages();
+        assert_eq!(sys.len(), 1);
+        assert!(sys[0].content.contains("Tools: disabled for this turn."));
+        assert!(!sys[0].content.contains("WORKING WITH TOOLS"));
     }
 }
 

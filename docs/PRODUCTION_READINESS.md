@@ -1,8 +1,8 @@
 # Production Readiness
 
-**Version:** 2.1
+**Version:** 2.2
 **Status:** Active
-**Last updated:** 2026-12-19
+**Last updated:** 2026-12-21
 
 This document is the working plan for taking TuiAi from "powerful single-user tool"
 to "defensible production deployment". It records **verified** status against the
@@ -19,6 +19,10 @@ writing):
   manager), OpenAI-compatible, Anthropic, and native Gemini `v1beta` streaming.
 - **Agent runtime:** Plan/Build modes, tool-call loop with iteration cap,
   auto-compaction, retries/backoff, empty-stream guards, usage accounting.
+- **MCP:** inbound stdio server (`tuiai mcp`, audited) **and** outbound MCP client
+  (`crates/core/src/mcp_client.rs`, `stdio` / `streamable_http` / `sse`,
+  confirm-gated by default, `${ENV_VAR}` headers/env, HTTPS enforcement,
+  `tuiai mcp` subcommands, `/mcp` TUI command).
 - **Security boundaries (single-user):** Plan-mode command allowlist
   (`crates/core/src/tools/plan.rs`), CWD write sandbox with symlink protection,
   SSRF guard on `fetch_url` (`TUIAI_FETCH_ALLOW_PRIVATE` opts into private hosts),
@@ -35,7 +39,7 @@ writing):
   aarch64, darwin x86_64/aarch64) and publishes `sha256sums.txt`;
   `manage.sh install` verifies checksums; `tuiai update` swaps atomically with
   `.bak` rollback.
-- **Verification:** `cargo fmt`, clippy `-D warnings`, and 192 tests run in CI.
+- **Verification:** `cargo fmt`, clippy `-D warnings`, and 213 tests run in CI.
 
 ## 2. Readiness gaps
 

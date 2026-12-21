@@ -105,7 +105,22 @@ async fn event_loop(
     });
     let mut events = crossterm::event::EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(200));
+    let mut mouse_on = app.mouse_capture;
     loop {
+        if app.mouse_capture != mouse_on {
+            mouse_on = app.mouse_capture;
+            if mouse_on {
+                let _ = crossterm::execute!(
+                    std::io::stdout(),
+                    crossterm::event::EnableMouseCapture
+                );
+            } else {
+                let _ = crossterm::execute!(
+                    std::io::stdout(),
+                    crossterm::event::DisableMouseCapture
+                );
+            }
+        }
         terminal.draw(|f| ui::draw(f, &mut app))?;
         tokio::select! {
             _ = tick.tick() => {
@@ -142,22 +157,7 @@ async fn event_loop(
                         _ => {}
                     },
                     Event::Paste(data) => {
-                        let normalized = data.replace("\r\n", "\n").replace('\r', "\n");
-                        match &mut app.popup {
-                            Popup::OllamaPull { query, .. } => {
-                                query.push_str(&normalized.split_whitespace().collect::<String>())
-                            }
-                            Popup::MagnitudePull { query, .. } => {
-                                query.push_str(&normalized.split_whitespace().collect::<String>())
-                            }
-                            Popup::OllamaModels { .. }
-                            | Popup::OllamaTags { .. }
-                            | Popup::MagnitudeModels { .. } => {}
-                            _ => {
-                                app.input.insert_str(&normalized);
-                                refresh_suggest(&mut app);
-                            }
-                        }
+                        apply_paste(&mut app, &data);
                     }
                     _ => {}
                 }
@@ -814,6 +814,23 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                     let editing = editing.clone();
                     app.submit_backend_form(form, editing).await;
                 }
+                KeyCode::Char('v') | KeyCode::Char('V')
+                    if key.modifiers.contains(KeyModifiers::CONTROL) && *focus != 1 =>
+                {
+                    if let Some(clip) = crate::app::read_from_clipboard() {
+                        let single = crate::app::normalize_paste(&clip)
+                            .lines()
+                            .map(|l| l.trim())
+                            .collect::<Vec<_>>()
+                            .join("");
+                        match *focus {
+                            0 => form.name.push_str(&single),
+                            2 => form.base_url.push_str(&single),
+                            3 => form.model.push_str(&single),
+                            _ => form.api_key.push_str(&single),
+                        }
+                    }
+                }
                 KeyCode::Backspace if *focus != 1 => match *focus {
                     0 => {
                         form.name.pop();
@@ -858,6 +875,7 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                 }
             }
             KeyCode::Char('j') | KeyCode::Char('J') => app.input.insert_char('\n'),
+            KeyCode::Char('v') | KeyCode::Char('V') => app.paste_from_clipboard(),
             KeyCode::Char('w') | KeyCode::Char('W') => app.input.delete_word_back(),
             KeyCode::Char('u') | KeyCode::Char('U') => app.input.clear(),
             KeyCode::Left => app.input.move_word_left(),
@@ -994,6 +1012,43 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
 
 /// Show/refresh the "/" autocomplete for the current input text, clamping
 /// the remembered selection to the new match list.
+fn apply_paste(app: &mut App, data: &str) {
+    let normalized = crate::app::normalize_paste(data);
+    match &mut app.popup {
+        Popup::OllamaPull { query, .. } | Popup::MagnitudePull { query, .. } => {
+            query.push_str(&normalized.split_whitespace().collect::<String>());
+        }
+        Popup::BackendForm { form, focus, .. } if *focus != 1 => {
+            let single = normalized
+                .lines()
+                .map(|l| l.trim())
+                .collect::<Vec<_>>()
+                .join("");
+            match *focus {
+                0 => form.name.push_str(&single),
+                2 => form.base_url.push_str(&single),
+                3 => form.model.push_str(&single),
+                _ => form.api_key.push_str(&single),
+            }
+        }
+        Popup::OllamaModels { .. }
+        | Popup::OllamaTags { .. }
+        | Popup::MagnitudeModels { .. } => {}
+        _ => {
+            let chars = normalized.chars().count();
+            let lines = normalized.lines().count().max(1);
+            app.input.insert_str(&normalized);
+            if lines > 1 || chars > 200 {
+                app.push_system(&format!(
+                    "[pasted {chars} chars ({lines} line{})]",
+                    if lines == 1 { "" } else { "s" }
+                ));
+            }
+            refresh_suggest(app);
+        }
+    }
+}
+
 fn refresh_suggest(app: &mut App) {
     let items = crate::app::slash_suggestions(&app.input.text);
     app.suggest = if items.is_empty() {

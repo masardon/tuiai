@@ -152,6 +152,24 @@ auto-approve on untrusted repositories.
   have an approval UI in stdio mode. Only enable Build mode for clients you
   trust, and review the audit log after agent sessions.
 
+### 3.6b MCP client (outbound: `stdio`, `streamable_http`, `sse`)
+
+- `mcp_servers` is excluded from `PROJECT_ALLOWED_KEYS`, so untrusted `.tuiai.toml`
+  files cannot spawn commands or connect to remote servers.
+- Remote HTTP/SSE URLs are parsed with `reqwest::Url`; plain `http://` is
+  restricted to loopback hosts (`localhost`, `127.0.0.1`, `::1`).
+- Legacy SSE `event: endpoint` redirects are checked for same-origin match
+  (scheme + host + port) before any authenticated `POST`.
+- External MCP tool calls require user confirmation by default; only servers
+  with `trusted: true` or matching `trust_tools` globs skip prompting.
+- Executed MCP client calls are audited to `mcp-audit.jsonl` (`mcp-plan` /
+  `mcp-build`, SHA-256 args digest only).
+- Secrets in `headers` and `env` support `${ENV_VAR}` expansion and are masked
+  in `tuiai config list|get` and `tuiai mcp show`.
+- **Residual risk:** stdio MCP servers run with the user's OS permissions and
+  remote MCP servers can return untrusted prompt-injection payloads (treated as
+  untrusted tool output). Only register servers you trust.
+
 ### 3.7 HTTP daemon
 
 - Binds `127.0.0.1` only; every route except `/health` and `/api/v1/health`

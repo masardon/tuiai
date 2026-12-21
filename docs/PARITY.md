@@ -52,12 +52,14 @@ Scope reference: the lean plan agreed for the termux-ai → TuiAi revamp (common
 - [x] TUI (ratatui): markdown+mermaid rendering, streaming transcript, tool steps, confirm modal (scrollable full args), model/sessions popups, status bar (BUILD/plan, backend:model, usage), input history, multi-line (Ctrl+J), mouse scroll, Ctrl+T, Ctrl+C cancel-then-exit
 - [x] Cursor-aware input editor (←/→/Home/End/Delete, Ctrl+←/→ word jump, Ctrl+W/Ctrl+U, context-aware ↑/↓) + bracketed paste — multi-line pastes edit in the buffer instead of auto-submitting per line (fixed ← acting as backspace)
 - [x] Rich markdown: fixed double-render bug (streaming now re-parses the full assistant buffer), heading bars, framed code blocks on dark bg, aligned tables, task lists ☐/☑, nested lists, `~~strike~~`, `_italic_`, styled links, airy block spacing, reply close marker └─
-- [x] TUI backend manager (list/add/edit/delete, preset picker, masked keys), actionable help (Enter runs commands), session search/delete, `/copy` + Ctrl+Y (OSC52 or native clipboard tools), `/rename`, `/export`
+- [x] TUI backend manager (list/add/edit/delete, preset picker, masked keys), actionable help (Enter runs commands), session search/delete, `/copy` (`last|all|input`) + Ctrl+Y, `/paste` + Ctrl+V (with `termux-clipboard`, `wl-paste`, `xclip`, `xsel`, `pbpaste` + OSC52 copy, plus `BackendForm` paste), `/mouse` capture toggle for drag-select, `/rename`, `/export`
 - [x] Local Magnitude backend (`ProfileKind::Magnitude`, built-in `magnitude` profile over `/inference/v1`, `tuiai magnitude` CLI lifecycle/model commands, and Ollama-parity TUI `/model` manager with `load`, `recommend`, and `pull`)
 - [x] TUI todo/info sidebar (80/20 split, F2 or /sidebar): context tokens + % bar vs model window, model-managed checklist via `todo_write` tool (`Todos` event), per-turn tool activity, backend/model/mode/elapsed — fixed the blank-transcript scroll bug (u16::MAX overshoot) with true bottom-anchored scrolling and corrected PgUp/PgDn/wheel direction
 - [x] CLI JSON-lines (`tuiai run -j`) with proper exit codes (Fatal/TurnEnd ok=false → 1)
 - [x] HTTP daemon (`tuiai serve`): SSE /chat + /confirm/{id} + /models + /sessions + /health + /mcp/approvals, bearer-token auth (auto-generated); confirmation decisions land in `mcp-audit.jsonl`
-- [x] MCP stdio server (`tuiai mcp`): initialize, tools/list, tools/call, ping — plan-safe by default, TUIAI_MCP_BUILD=1 for writes; write-capable calls are audited (tool/mode/outcome/args digest)
+- [x] MCP stdio server (`tuiai mcp` / `tuiai mcp serve`): initialize, tools/list, tools/call, ping — plan-safe by default, TUIAI_MCP_BUILD=1 for writes; write-capable calls are audited (tool/mode/outcome/args digest)
+- [x] Runtime identity preamble (`Agent::runtime_identity()`): every backend/model receives compact `TuiAi v0.1.6` identity, OS, active backend/model, mode (`BUILD`/`PLAN`/`no-tools`), supported features, and live built-in/MCP tool summary (also omits `TOOL_RULES` when tools are disabled)
+- [x] MCP client (`mcp_client.rs`, `tuiai mcp list|show|add|remove|enable|disable|test|tools|call|import`, TUI `/mcp`): stdio, Streamable HTTP (`Mcp-Session-Id`, JSON + SSE), and legacy SSE (`event: endpoint`); `${ENV_VAR}` header/env expansion, HTTPS enforcement, confirm-gated by default with `trusted`/`trust_tools`/`allow_tools`/`deny_tools` globs, audited to `mcp-audit.jsonl`
 
 ### Skills & docs pipeline
 - [x] 40 bundled skills embedded at build time (core `skills` module), `tuiai skills seed|list|show`, `--skill` flag, TUI `/skills` popup (Enter toggle per session, `p` preview, `s` seed; active skills listed in the sidebar; `/new` clears them)
@@ -77,7 +79,7 @@ Office/PDF reading · weather tool · `test` tool (run_command covers it) · EN/
 
 ## Known gaps (candidates for later)
 - TUI transcript is rebuilt per TextDelta (fine for small replies; throttle if long docs feel slow)
-- MCP: no resources/prompts surfaces (tools only)
+- MCP: no resources/prompts surfaces (tools only); client supports `stdio`, `streamable_http`, and `sse`
 - HTTP daemon: single in-flight conversation per request (stateless via the store — by design)
 - No cross-hop resolve pinning for DNS-rebinding (redirect validation covers the practical cases; documented)
 - Clipboard uses OSC52/native tools; no built-in image/file clipboard

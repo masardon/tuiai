@@ -412,7 +412,7 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
         .collect();
     let para = Paragraph::new(lines)
         .block(Block::default().borders(Borders::ALL).title(Span::styled(
-            " input (Enter ⏎ · Ctrl+J newline · ↑↓ history · paste multi-line) ",
+            " input (Enter ⏎ · Ctrl+J newline · Ctrl+V paste · Ctrl+Y copy · ↑↓ history) ",
             Style::default().fg(Color::DarkGray),
         )))
         .scroll((skip, 0));

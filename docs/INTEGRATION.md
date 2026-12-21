@@ -2,15 +2,16 @@
 
 **Audience:** apps and agents that want to use TuiAi — either its AI backend
 (chat with tools) or its sandboxed toolset.
-**Last updated:** 2026-12-19.
+**Last updated:** 2026-12-21.
 
-TuiAi works with any configured backend — **Ollama**, **Magnitude** (local `/inference/v1`), **Gemini**, **OpenAI-compatible**, or **Anthropic** — and exposes three surfaces. Pick by what you need:
+TuiAi works with any configured backend — **Ollama**, **Magnitude** (local `/inference/v1`), **Gemini**, **OpenAI-compatible**, or **Anthropic** — and supports both inbound and outbound integration surfaces:
 
 | You want… | Surface | Start with |
 | :-- | :-- | :-- |
 | TuiAi as an **AI backend** (prompt in → streamed reply out, tools included) | Native HTTP API | `tuiai serve` + `/api/v1` |
 | Drop-in **OpenAI client** compatibility | OpenAI-compatible facade | `tuiai serve` + `/v1` |
 | TuiAi's **tools** inside another AI client (Claude Desktop, Cursor, …) | MCP stdio server | `tuiai mcp` |
+| Another app's **MCP tools** inside TuiAi (OpenPencil, GenOffice, KBTI MCP, `pencil.kbti.cloud`, …) | MCP client (`stdio`, `streamable_http`, `sse`) | `tuiai mcp add` / `tuiai mcp import` |
 
 The MCP server has **no chat**: its `chat` tool is rejected by design because a
 model round-trip does not fit stdio tool calls. Everything model-related lives
@@ -57,6 +58,60 @@ Tool calls execute with the cwd of the `tuiai mcp` process; writes are
 sandboxed to that directory. Every write-capable call is appended to
 `mcp-audit.jsonl` (arguments stored as SHA-256 digests). The MCP host owns the
 approval UX — enable build mode only for clients that supervise tool calls.
+
+### 1.1 Outbound MCP client (`tuiai mcp add` / `import` / `test`)
+
+TuiAi also connects out to external MCP servers using all three MCP transports:
+
+- **`stdio`** — line-delimited JSON-RPC over child stdin/stdout (`kill_on_drop`).
+- **`streamable_http`** — `POST` JSON-RPC with `Accept: application/json, text/event-stream`, tracking `Mcp-Session-Id` across requests and handling both JSON and SSE responses plus `404` session-expiry reconnect.
+- **`sse`** — legacy HTTP+SSE (`GET` stream waiting for same-origin `event: endpoint`, correlated `POST` JSON-RPC responses over the SSE channel).
+
+```json
+{
+  "mcp_servers": {
+    "open-pencil": {
+      "transport": "stdio",
+      "command": "open-pencil-mcp",
+      "args": [],
+      "enabled": true,
+      "trusted": false,
+      "timeout_secs": 30
+    },
+    "kbti-mcp": {
+      "transport": "streamable_http",
+      "url": "https://mcp.kbti.cloud/mcp",
+      "headers": { "Authorization": "Bearer ${KBTI_MCP_TOKEN}" },
+      "allow_tools": ["plane_*", "openproject_*"],
+      "enabled": true,
+      "trusted": false,
+      "trust_tools": ["*_list_*", "*_get_*"],
+      "timeout_secs": 30
+    },
+    "pencil-cloud": {
+      "transport": "sse",
+      "url": "https://pencil.kbti.cloud/sse",
+      "headers": { "Authorization": "Bearer ${PENCIL_TOKEN}" },
+      "enabled": true,
+      "trusted": false,
+      "timeout_secs": 30
+    }
+  }
+}
+```
+
+CLI commands: `tuiai mcp list|show|add|remove|enable|disable|test|tools|call|import`
+(bare `tuiai mcp` and `tuiai mcp serve` still run the inbound stdio server).
+In the TUI: `/mcp [list | reload | enable <name> | disable <name>]`.
+
+Key behaviors:
+- `${ENV_VAR}` placeholders in `headers` and `env` are expanded at connect time.
+- Non-loopback HTTP/SSE URLs must use `https://` (`verify_tls` in `config.json` is respected).
+- Remote tool names are exposed as `mcp__<server>__<tool>`, sanitized and capped at 64 chars (deterministic SHA-256 suffix when truncated).
+- External MCP calls require user confirmation by default unless `trusted: true` or matched by `trust_tools` globs.
+- Executed MCP tool calls are audited to `mcp-audit.jsonl` (`mcp-plan` / `mcp-build`, SHA-256 args digest).
+- If a server is offline at turn start, TuiAi warns and continues with the remaining servers and built-in tools.
+- Passing more than 40 MCP tools emits a warning recommending `allow_tools` / `deny_tools`.
 
 ## 2. HTTP daemon (`tuiai serve`)
 

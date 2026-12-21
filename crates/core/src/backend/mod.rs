@@ -312,6 +312,16 @@ impl Provider {
         }
     }
 
+    pub fn kind(&self) -> ProfileKind {
+        match self {
+            Provider::OpenAi(_) => ProfileKind::OpenAi,
+            Provider::Magnitude(_) => ProfileKind::Magnitude,
+            Provider::Ollama(_) => ProfileKind::Ollama,
+            Provider::Anthropic(_) => ProfileKind::Anthropic,
+            Provider::Gemini(_) => ProfileKind::Gemini,
+        }
+    }
+
     pub fn profile_name(&self) -> String {
         match self {
             Provider::OpenAi(p) | Provider::Magnitude(p) => p.profile.clone(),

@@ -103,6 +103,7 @@ Pressing **Enter** while a turn is running queues the prompt instead of rejectin
 | `PgUp` / `PgDn` | Scroll the transcript |
 | `F2` | Toggle the todo/info sidebar (80/20 split) |
 | `Ctrl+T` | Toggle **BUILD** / **PLAN** mode |
+| `Ctrl+V` | Paste from system clipboard into input (or focused `BackendForm` field) |
 | `Ctrl+Y` | Copy the last assistant reply to the clipboard |
 | `Ctrl+C` | Cancel the running turn (and clear queued prompts); press twice (within 2 s) to quit |
 | `Ctrl+D` | Quit |
@@ -129,7 +130,10 @@ In popups: `↑`/`↓` move, `Enter` select, `Esc` close. In the confirmation mo
 | `/plan` | Switch to PLAN mode (read-only) |
 | `/sessions` | Browse and resume workspace sessions |
 | `/sessions <query>` | Full-text search sessions |
-| `/copy` | Copy the last reply (OSC52 / `wl-copy` / `xclip` / `xsel`) |
+| `/copy [last\|all\|input]` | Copy last reply, full transcript, or input buffer (`termux-clipboard` / `wl-copy` / `xclip` / `xsel` / `pbcopy` / OSC52) |
+| `/paste` | Paste clipboard contents into input (same as `Ctrl+V`; works during a running turn to queue context) |
+| `/mouse` | Toggle terminal mouse capture off/on so you can drag-select & copy without holding `Shift` |
+| `/mcp [list\|reload\|enable\|disable]` | Inspect and manage external MCP server connections |
 | `/rename <title>` | Rename the current session |
 | `/export [file]` | Export the current session as Markdown |
 | `/model` | Pick a model from the provider catalog (Ollama: start/stop/pull/delete manager) |
@@ -163,7 +167,7 @@ done — 2 files changed
 | TUI | `tuiai` | Interactive pair-programming |
 | One-shot CLI | `tuiai run "…"` | Scripts, CI, quick questions, JSON piping |
 | HTTP daemon | `tuiai serve` | Local apps/web UI that need streaming + confirmations |
-| MCP server | `tuiai mcp` | Let other AI agents call TuiAi's tools |
+| MCP server & client | `tuiai mcp` | Expose TuiAi's tools *and* connect to external MCP servers (`stdio`, `streamable_http`, `sse`) |
 
 ### 1. Interactive TUI
 
@@ -245,9 +249,9 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" \
 
 Routes: `GET /health` · `GET /api/v1/status|capabilities|models|sessions` · `POST /api/v1/chat` (SSE or JSON) · `POST /api/v1/cancel/{id}` · `DELETE /api/v1/sessions/{id}` · `POST /api/v1/confirm/{id}` · `GET /openapi.json` · `GET /v1/models` · `POST /v1/chat/completions`. Legacy `/models`, `/sessions`, `/chat`, and `/confirm/{id}` remain. It binds `127.0.0.1` only. Pass `--token <value>` to override the stored token for a run.
 
-### 4. MCP server (stdio)
+### 4. MCP server (stdio) and MCP client (`stdio`, `streamable_http`, `sse`)
 
-Register TuiAi as an MCP server in your AI client:
+**Inbound (MCP server):** Register TuiAi as an MCP server in your AI client:
 
 ```json
 {
@@ -260,10 +264,53 @@ Register TuiAi as an MCP server in your AI client:
 Tools are **read-only by default** (plan-safe). To expose write tools:
 
 ```bash
-TUIAI_MCP_BUILD=1 tuiai mcp
+TUIAI_MCP_BUILD=1 tuiai mcp        # or: TUIAI_MCP_BUILD=1 tuiai mcp serve
 ```
 
 Implements `initialize`, `tools/list`, `tools/call`, and `ping` over JSON-RPC on stdio. Write-capable calls are recorded to `mcp-audit.jsonl` (timestamp, tool, mode, outcome, args digest) in the config dir; the HTTP daemon exposes the same log at `GET /mcp/approvals`.
+
+**Outbound (MCP client):** Connect TuiAi to external MCP servers (OpenPencil, GenOffice, KBTI MCP Gateway, `pencil.kbti.cloud`, or any standard MCP server):
+
+```bash
+# stdio server (local binary/npx/python)
+tuiai mcp add open-pencil -- open-pencil-mcp
+tuiai mcp add genoffice --transport stdio -- genoffice-mcp
+
+# Streamable HTTP (remote requires https://; ${ENV_VAR} expanded at runtime)
+tuiai mcp add kbti-mcp --transport streamable_http \
+  --url https://mcp.kbti.cloud/mcp \
+  --bearer-env KBTI_MCP_TOKEN \
+  --allow-tool "plane_*" --allow-tool "openproject_*"
+
+# legacy SSE (auto-inferred when URL ends in /sse)
+tuiai mcp add pencil-cloud --transport sse \
+  --url https://pencil.kbti.cloud/sse \
+  --bearer-env PENCIL_TOKEN
+
+# import standard {"mcpServers": { ... }} JSON
+tuiai mcp import ./mcp-servers.json
+
+# inspect, verify, and call directly
+tuiai mcp list
+tuiai mcp show kbti-mcp
+tuiai mcp test                  # connects, pings, prints tool counts
+tuiai mcp tools kbti-mcp
+tuiai mcp call open-pencil get_document_info '{}'
+tuiai mcp disable kbti-mcp
+tuiai mcp enable kbti-mcp
+tuiai mcp remove kbti-mcp
+```
+
+Inside the TUI, use `/mcp` (`list`, `reload`, `enable <name>`, `disable <name>`).
+
+Safety defaults:
+- External MCP tools are **namespaced** (`mcp__<server>__<tool>`, sanitized and capped at 64 chars with a hash suffix if needed).
+- Every external MCP call **requires confirmation** by default; pass `--trusted` or `--trust-tool <glob>` (e.g., `list_*`, `get_*`) to opt in.
+- Executed MCP calls are audited to `mcp-audit.jsonl` as `mcp-plan` / `mcp-build` (SHA-256 args digest only).
+- Non-loopback HTTP/SSE endpoints must use `https://` (`http://` is allowed only on `localhost`, `127.0.0.1`, `[::1]`).
+- `mcp_servers` is blocked inside repo `.tuiai.toml` overlays.
+- Header and env secrets are masked in `tuiai config list|get` and `tuiai mcp show`.
+- Use `--allow-tool` / `--deny-tool` globs on large gateways to keep context small (a warning notice is emitted if more than 40 MCP tools are exposed).
 
 ## Backends
 
@@ -448,7 +495,9 @@ tuiai config set max_iterations 80
 tuiai config set compact_at 0.85
 ```
 
-Key settings: `backend`, `backends.*`, `tools_enabled`, `max_iterations` (50), `compact_at` (0.8 — auto-compaction threshold of the model's window), `ollama_no_think` (true), `ollama_keep_alive` ("2h"), `stream_idle_timeout` (240s), `retries` (3), `token` (HTTP daemon auth), `sidebar` (true — todo/info panel), `backup_retention` (5 — `tuiai backup` keeps this many snapshots).
+Key settings: `backend`, `backends.*`, `mcp_servers.*`, `tools_enabled`, `max_iterations` (50), `compact_at` (0.8 — auto-compaction threshold of the model's window), `ollama_no_think` (true), `ollama_keep_alive` ("2h"), `stream_idle_timeout` (240s), `retries` (3), `token` (HTTP daemon auth), `verify_tls` (true), `sidebar` (true — todo/info panel), `backup_retention` (5 — `tuiai backup` keeps this many snapshots).
+
+Every backend and model also receives a compact auto-generated runtime identity preamble (`TuiAi v<version>`, OS, active backend/model, `BUILD`/`PLAN`/`no-tools` mode, built-in features, and live built-in/MCP tool summary) ahead of `system_prompt` / `system_instruction`.
 
 Project defaults: place a `.tuiai.toml` at the repo root (or any parent); it is
 deep-merged over `config.json`, so a project can pin its backend/model and
@@ -486,7 +535,7 @@ Uninstall with `./manage.sh uninstall`; add `--purge` to also delete config, his
 ## Development
 
 ```bash
-cargo test --workspace     # 192 tests: providers (mock SSE incl. Gemini, Anthropic, Magnitude), agent loop (incl. todo_write, Declined, Length), security matrix, MCP, CLI, skills, markdown, input editor, TUI helpers
+cargo test --workspace     # 213 tests: providers (mock SSE incl. Gemini, Anthropic, Magnitude), agent loop (incl. runtime identity, todo_write, Declined, Length), MCP client (stdio, Streamable HTTP, legacy SSE) + server, security matrix, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
@@ -495,7 +544,7 @@ shortcuts, `verify` (the CI gate: fmt --check + clippy + tests), `install
 [--local|--from-release]`, `uninstall [--purge]`, `update`, and `release`
 (bump → verify → release build → tag → push → install).
 
-Crates: `tuiai-core` (protocol · backends · tools/sandbox · agent · store · mermaid) · `tuiai-tui` · `tuiai-server` (axum + MCP + OpenAI facade) · `tuiai-client` (Rust API client) · `tuiai` (CLI).
+Crates: `tuiai-core` (protocol · backends · tools/sandbox · mcp_client · agent · store · mermaid) · `tuiai-tui` · `tuiai-server` (axum + MCP + OpenAI facade) · `tuiai-client` (Rust API client) · `tuiai` (CLI).
 
 Long-running checks live in [`docs/SOAK.md`](docs/SOAK.md). Security review:
 [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md). Operations:

@@ -62,6 +62,7 @@ For each configured backend (OpenAI-compatible, Anthropic, Gemini, Ollama, Magni
 - [ ] `tuiai serve` for 30+ minutes with repeated `/chat` streams; memory plateaus.
 - [ ] Reconnect SSE clients after a disconnect; the process stays healthy.
 - [ ] MCP stdio survives large `tools/list` and repeated calls; no stderr noise.
+- [ ] External MCP client (`stdio`, `streamable_http`, `sse`): `tuiai mcp test` succeeds, offline servers warn gracefully without aborting turns, expired Streamable HTTP sessions (`404`) reconnect once cleanly, and `/mcp reload` drops stale child processes.
 
 ## Reporting
 

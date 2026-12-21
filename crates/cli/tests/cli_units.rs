@@ -294,3 +294,122 @@ fn magnitude_preset_and_profile_work() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("https"));
 }
+
+#[test]
+fn mcp_client_cli_add_list_show_toggle_import_remove() {
+    let dir = fresh_dir("mcp-cli");
+    // Add remote Streamable HTTP with bearer env shortcut and allow-tool glob.
+    let out = run_cli(
+        &dir,
+        &[
+            "mcp",
+            "add",
+            "kbti-mcp",
+            "--transport",
+            "streamable_http",
+            "--url",
+            "https://mcp.kbti.cloud/mcp",
+            "--bearer-env",
+            "KBTI_MCP_TOKEN",
+            "--allow-tool",
+            "plane_*",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "mcp add failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Add stdio server using trailing `-- <cmd> <args...>`.
+    let out = run_cli(
+        &dir,
+        &["mcp", "add", "open-pencil", "--", "open-pencil-mcp", "--stdio"],
+    );
+    assert!(
+        out.status.success(),
+        "mcp add stdio failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Add literal secret header and verify masking in `mcp show` and `config list`.
+    let out = run_cli(
+        &dir,
+        &[
+            "mcp",
+            "add",
+            "pencil-cloud",
+            "--url",
+            "https://pencil.kbti.cloud/sse",
+            "--header",
+            "Authorization: Bearer super-secret-token-xyz",
+        ],
+    );
+    assert!(out.status.success());
+
+    let out = run_cli(&dir, &["mcp", "list"]);
+    let list_txt = String::from_utf8_lossy(&out.stdout);
+    assert!(list_txt.contains("kbti-mcp"));
+    assert!(list_txt.contains("streamable_http"));
+    assert!(list_txt.contains("open-pencil"));
+    assert!(list_txt.contains("stdio"));
+    assert!(list_txt.contains("pencil-cloud"));
+    assert!(list_txt.contains("sse"));
+
+    let out = run_cli(&dir, &["mcp", "show", "pencil-cloud"]);
+    let show_txt = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !show_txt.contains("super-secret-token-xyz"),
+        "secret must be masked in mcp show: {show_txt}"
+    );
+
+    let out = run_cli(&dir, &["config", "list"]);
+    let cfg_txt = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !cfg_txt.contains("super-secret-token-xyz"),
+        "secret must be masked in config list: {cfg_txt}"
+    );
+
+    // Reject insecure non-localhost HTTP.
+    let out = run_cli(
+        &dir,
+        &["mcp", "add", "bad", "--url", "http://example.com/mcp"],
+    );
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("https"));
+
+    // Toggle and remove.
+    assert!(run_cli(&dir, &["mcp", "disable", "kbti-mcp"])
+        .status
+        .success());
+    assert_eq!(load_cfg(&dir)["mcp_servers"]["kbti-mcp"]["enabled"], false);
+    assert!(run_cli(&dir, &["mcp", "enable", "kbti-mcp"])
+        .status
+        .success());
+    assert_eq!(load_cfg(&dir)["mcp_servers"]["kbti-mcp"]["enabled"], true);
+    assert!(run_cli(&dir, &["mcp", "remove", "open-pencil"])
+        .status
+        .success());
+    assert!(load_cfg(&dir)["mcp_servers"].get("open-pencil").is_none());
+
+    // Import standard {"mcpServers": ...} JSON.
+    let import_path = dir.join("servers.json");
+    std::fs::write(
+        &import_path,
+        r#"{"mcpServers":{"genoffice":{"command":"genoffice-mcp","args":["--stdio"]}}}"#,
+    )
+    .unwrap();
+    let out = run_cli(
+        &dir,
+        &["mcp", "import", import_path.to_str().unwrap()],
+    );
+    assert!(
+        out.status.success(),
+        "mcp import failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        load_cfg(&dir)["mcp_servers"]["genoffice"]["command"],
+        "genoffice-mcp"
+    );
+}

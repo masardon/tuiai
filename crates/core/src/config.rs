@@ -355,8 +355,8 @@ fn default_system_prompt() -> String {
         )
     };
     format!(
-        "You are an AI pair-programmer and terminal assistant {device}. You work in their current \
-directory: you can run shell commands, read/write files, and search code.\n\n{env}\n\nSTYLE: be \
+        "You are TuiAi, an AI pair-programmer and terminal assistant {device}. You work in the user's \
+current directory: you can run shell commands, read/write files, and search code.\n\n{env}\n\nSTYLE: be \
 concise; use code blocks for commands and code; don't over-explain."
     )
 }
@@ -386,6 +386,236 @@ fn default_profiles() -> BTreeMap<String, BackendProfile> {
         },
     );
     m
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpTransport {
+    Stdio,
+    #[serde(alias = "http", alias = "streamable-http", alias = "streamablehttp")]
+    StreamableHttp,
+    Sse,
+}
+
+impl McpTransport {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            McpTransport::Stdio => "stdio",
+            McpTransport::StreamableHttp => "streamable_http",
+            McpTransport::Sse => "sse",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<McpTransport> {
+        match s.trim().to_lowercase().as_str() {
+            "stdio" => Some(McpTransport::Stdio),
+            "streamable_http" | "streamable-http" | "streamablehttp" | "http" => {
+                Some(McpTransport::StreamableHttp)
+            }
+            "sse" => Some(McpTransport::Sse),
+            _ => None,
+        }
+    }
+}
+
+fn d_mcp_timeout() -> u64 {
+    30
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpServerConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<McpTransport>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default = "d_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub trusted: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trust_tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow_tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deny_tools: Vec<String>,
+    #[serde(default = "d_mcp_timeout")]
+    pub timeout_secs: u64,
+}
+
+impl Default for McpServerConfig {
+    fn default() -> Self {
+        McpServerConfig {
+            transport: None,
+            command: String::new(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            url: String::new(),
+            headers: BTreeMap::new(),
+            enabled: true,
+            trusted: false,
+            trust_tools: Vec::new(),
+            allow_tools: Vec::new(),
+            deny_tools: Vec::new(),
+            timeout_secs: d_mcp_timeout(),
+        }
+    }
+}
+
+impl McpServerConfig {
+    pub fn effective_transport(&self) -> McpTransport {
+        if let Some(t) = self.transport {
+            return t;
+        }
+        if !self.command.trim().is_empty() {
+            return McpTransport::Stdio;
+        }
+        let lower = self.url.to_lowercase();
+        let path = reqwest::Url::parse(&self.url)
+            .ok()
+            .map(|u| u.path().to_lowercase())
+            .unwrap_or(lower);
+        if path.ends_with("/sse") || path == "sse" {
+            McpTransport::Sse
+        } else {
+            McpTransport::StreamableHttp
+        }
+    }
+
+    pub fn validate(&self, name: &str) -> Result<(), String> {
+        match self.effective_transport() {
+            McpTransport::Stdio => {
+                if self.command.trim().is_empty() {
+                    return Err(format!("MCP server '{name}': stdio requires a command"));
+                }
+            }
+            McpTransport::StreamableHttp | McpTransport::Sse => {
+                validate_mcp_url(&self.url)
+                    .map_err(|e| format!("MCP server '{name}': {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn is_tool_allowed(&self, tool_name: &str) -> bool {
+        if !self.allow_tools.is_empty()
+            && !self.allow_tools.iter().any(|p| mcp_glob_match(p, tool_name))
+        {
+            return false;
+        }
+        if self.deny_tools.iter().any(|p| mcp_glob_match(p, tool_name)) {
+            return false;
+        }
+        true
+    }
+
+    pub fn is_tool_trusted(&self, tool_name: &str) -> bool {
+        if self.trusted {
+            return true;
+        }
+        self.trust_tools
+            .iter()
+            .any(|p| mcp_glob_match(p, tool_name))
+    }
+
+    pub fn target_display(&self) -> String {
+        match self.effective_transport() {
+            McpTransport::Stdio => {
+                if self.args.is_empty() {
+                    self.command.clone()
+                } else {
+                    format!("{} {}", self.command, self.args.join(" "))
+                }
+            }
+            McpTransport::StreamableHttp | McpTransport::Sse => self.url.clone(),
+        }
+    }
+}
+
+pub fn validate_mcp_url(raw: &str) -> Result<reqwest::Url, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("URL cannot be empty".into());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|e| format!("invalid URL '{trimmed}': {e}"))?;
+    match parsed.scheme() {
+        "https" => Ok(parsed),
+        "http" => {
+            if is_loopback_host(parsed.host_str().unwrap_or("")) {
+                Ok(parsed)
+            } else {
+                Err(format!(
+                    "non-localhost MCP URL must use https:// (got '{trimmed}')"
+                ))
+            }
+        }
+        other => Err(format!("unsupported URL scheme '{other}' (use https:// or loopback http://)")),
+    }
+}
+
+pub fn is_loopback_host(host: &str) -> bool {
+    let h = host.trim_start_matches('[').trim_end_matches(']');
+    h.eq_ignore_ascii_case("localhost") || h == "127.0.0.1" || h == "::1"
+}
+
+pub fn expand_env_vars(raw: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find('}') else {
+            out.push_str(&rest[start..]);
+            return Ok(out);
+        };
+        let var = &after[..end];
+        if var.is_empty() {
+            out.push_str("${}");
+        } else {
+            match std::env::var(var) {
+                Ok(val) => out.push_str(&val),
+                Err(_) => return Err(format!("environment variable '{var}' is not set")),
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+pub fn mcp_glob_match(pattern: &str, text: &str) -> bool {
+    let pat = pattern.as_bytes();
+    let txt = text.as_bytes();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti: usize = 0;
+    while ti < txt.len() {
+        if pi < pat.len() && pat[pi] == txt[ti] {
+            pi += 1;
+            ti += 1;
+        } else if pi < pat.len() && pat[pi] == b'*' {
+            star_pi = Some(pi);
+            pi += 1;
+            star_ti = ti;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat.len() && pat[pi] == b'*' {
+        pi += 1;
+    }
+    pi == pat.len()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -452,6 +682,8 @@ pub struct Config {
     pub sidebar: bool,
     #[serde(default = "d_backup_retention")]
     pub backup_retention: usize,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mcp_servers: BTreeMap<String, McpServerConfig>,
 }
 
 fn d_backend() -> String {
