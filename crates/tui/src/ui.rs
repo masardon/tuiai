@@ -366,6 +366,13 @@ fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
     };
     let inner_w = area.width.saturating_sub(2);
     let inner_h = area.height.saturating_sub(2);
+    let inner = Rect {
+        x: area.x + 1,
+        y: area.y + 1,
+        width: inner_w,
+        height: inner_h,
+    };
+    app.transcript_rect = inner;
     let from_bottom = if app.follow { 0 } else { app.scroll };
     let total = Paragraph::new(app.transcript.clone())
         .wrap(Wrap { trim: false })
@@ -393,6 +400,44 @@ fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
         .wrap(Wrap { trim: false })
         .scroll((skip, 0));
     f.render_widget(para, area);
+
+    let buf = f.buffer_mut();
+    let mut rows: Vec<Vec<String>> = Vec::with_capacity(inner.height as usize);
+    for dy in 0..inner.height {
+        let mut row = Vec::with_capacity(inner.width as usize);
+        for dx in 0..inner.width {
+            let sym = buf
+                .cell((inner.x + dx, inner.y + dy))
+                .map(|c| c.symbol().to_string())
+                .unwrap_or_else(|| " ".to_string());
+            row.push(sym);
+        }
+        rows.push(row);
+    }
+    app.transcript_rows = rows;
+
+    if let Some(((sr, sc), (er, ec))) = app.normalized_selection() {
+        if (sr, sc) != (er, ec) {
+            let end_r = er.min(inner.height.saturating_sub(1));
+            for dy in sr..=end_r {
+                let x0 = if dy == sr {
+                    sc.min(inner.width.saturating_sub(1))
+                } else {
+                    0
+                };
+                let x1 = if dy == er {
+                    ec.min(inner.width.saturating_sub(1))
+                } else {
+                    inner.width.saturating_sub(1)
+                };
+                for dx in x0..=x1 {
+                    if let Some(cell) = buf.cell_mut((inner.x + dx, inner.y + dy)) {
+                        cell.modifier.insert(Modifier::REVERSED);
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn draw_input(f: &mut Frame, app: &App, area: Rect) {
@@ -517,6 +562,14 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         format!(" │ ↑{ti} ↓{to} session"),
         Style::default().fg(Color::DarkGray),
     ));
+    if let Some((msg, at)) = &app.status_flash {
+        if at.elapsed().as_secs() < 3 {
+            spans.push(Span::styled(
+                format!(" │ {msg}"),
+                Style::default().fg(Color::Green),
+            ));
+        }
+    }
     if let Some(note) = &app.streaming_note {
         spans.push(Span::styled(
             format!(" │ {}", note),

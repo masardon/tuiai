@@ -29,9 +29,16 @@ enum Command {
         json: bool,
         #[arg(short = 'm', long)]
         model: Option<String>,
-        #[arg(long, help = "Enable Build mode (true) or disable all tools & MCP (false)")]
+        #[arg(
+            long,
+            help = "Enable Build mode (true) or disable all tools & MCP (false)"
+        )]
         tools: Option<bool>,
-        #[arg(long, conflicts_with = "no_mcp", help = "Attach external MCP servers for this run")]
+        #[arg(
+            long,
+            conflicts_with = "no_mcp",
+            help = "Attach external MCP servers for this run"
+        )]
         mcp: bool,
         #[arg(long, help = "Skip external MCP servers for this run")]
         no_mcp: bool,

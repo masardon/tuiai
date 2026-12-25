@@ -39,7 +39,7 @@ writing):
   aarch64, darwin x86_64/aarch64) and publishes `sha256sums.txt`;
   `manage.sh install` verifies checksums; `tuiai update` swaps atomically with
   `.bak` rollback.
-- **Verification:** `cargo fmt`, clippy `-D warnings`, and 214 tests run in CI.
+- **Verification:** `cargo fmt`, clippy `-D warnings`, and 215 tests run in CI.
 
 ## 2. Readiness gaps
 

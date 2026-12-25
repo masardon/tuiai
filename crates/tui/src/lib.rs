@@ -6,7 +6,7 @@ mod ui;
 
 use std::time::Duration;
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
 use futures::StreamExt;
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
@@ -150,6 +150,35 @@ async fn event_loop(
                     Event::Mouse(m) => match m.kind {
                         MouseEventKind::ScrollUp => app.page_up(3),
                         MouseEventKind::ScrollDown => app.page_down(3),
+                        MouseEventKind::Down(MouseButton::Left)
+                            if matches!(app.popup, Popup::None) =>
+                        {
+                            if let Some(pos) = transcript_cell(&app, m.column, m.row) {
+                                app.selection = Some((pos, pos));
+                                app.selecting = true;
+                            } else {
+                                app.selection = None;
+                                app.selecting = false;
+                            }
+                        }
+                        MouseEventKind::Drag(MouseButton::Left) if app.selecting => {
+                            let pos = clamp_transcript_cell(&app, m.column, m.row);
+                            if let Some((start, _)) = app.selection {
+                                app.selection = Some((start, pos));
+                            }
+                        }
+                        MouseEventKind::Up(MouseButton::Left) if app.selecting => {
+                            let pos = clamp_transcript_cell(&app, m.column, m.row);
+                            if let Some((start, _)) = app.selection {
+                                app.selection = Some((start, pos));
+                            }
+                            app.selecting = false;
+                            if app.selected_text().is_some() {
+                                app.copy_selection();
+                            } else {
+                                app.selection = None;
+                            }
+                        }
                         _ => {}
                     },
                     Event::Paste(data) => {
@@ -900,7 +929,11 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                     app.push_system("Ctrl+C again to quit");
                 }
             }
-            KeyCode::Char('y') | KeyCode::Char('Y') => app.copy_last_reply(),
+            KeyCode::Char('y') | KeyCode::Char('Y') => {
+                if !app.copy_selection() {
+                    app.copy_last_reply();
+                }
+            }
             KeyCode::Char('d') | KeyCode::Char('D') => return true,
             _ => {}
         }
@@ -997,6 +1030,11 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                 app.suggest = None;
                 return false;
             }
+            if app.selection.is_some() {
+                app.selection = None;
+                app.selecting = false;
+                return false;
+            }
             app.popup = Popup::None;
         }
         _ => {}
@@ -1008,6 +1046,28 @@ async fn handle_key(app: &mut App, key: KeyEvent) -> bool {
 
 /// Show/refresh the "/" autocomplete for the current input text, clamping
 /// the remembered selection to the new match list.
+fn transcript_cell(app: &App, col: u16, row: u16) -> Option<(u16, u16)> {
+    let r = app.transcript_rect;
+    if r.width == 0 || r.height == 0 {
+        return None;
+    }
+    if col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height {
+        Some((row - r.y, col - r.x))
+    } else {
+        None
+    }
+}
+
+fn clamp_transcript_cell(app: &App, col: u16, row: u16) -> (u16, u16) {
+    let r = app.transcript_rect;
+    let clamped_row = row.clamp(r.y, r.y + r.height.saturating_sub(1));
+    let clamped_col = col.clamp(r.x, r.x + r.width.saturating_sub(1));
+    (
+        clamped_row.saturating_sub(r.y),
+        clamped_col.saturating_sub(r.x),
+    )
+}
+
 fn apply_paste(app: &mut App, data: &str) {
     let normalized = crate::app::normalize_paste(data);
     match &mut app.popup {

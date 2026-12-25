@@ -976,11 +976,7 @@ impl McpManager {
     }
 
     pub fn catalog_counts(&self) -> (usize, usize) {
-        let servers = self
-            .configs
-            .iter()
-            .filter(|(_, c)| c.enabled)
-            .count();
+        let servers = self.configs.iter().filter(|(_, c)| c.enabled).count();
         let tools: usize = self
             .configs
             .iter()
@@ -1015,11 +1011,8 @@ impl McpManager {
             self.failed_once.remove(&name);
             self.last_errors.remove(&name);
         }
-        self.catalog.retain(|name, _| {
-            self.configs
-                .get(name)
-                .is_some_and(|c| c.enabled)
-        });
+        self.catalog
+            .retain(|name, _| self.configs.get(name).is_some_and(|c| c.enabled));
         if self.use_disk_cache {
             let disk = McpCatalog::load().servers;
             for (name, scfg) in &self.configs {
@@ -1143,8 +1136,7 @@ impl McpManager {
             .filter(|s| !s.is_empty());
 
         // Collect allowed catalog entries.
-        let mut docs: Vec<(&str, &McpToolInfo, Vec<String>, Vec<String>, Vec<String>)> =
-            Vec::new();
+        let mut docs: Vec<(&str, &McpToolInfo, Vec<String>, Vec<String>, Vec<String>)> = Vec::new();
         for (srv, scfg) in &self.configs {
             if !scfg.enabled {
                 continue;
@@ -1376,7 +1368,9 @@ impl McpManager {
             return Err(format!("MCP server '{srv}' is disabled"));
         }
         if !scfg.is_tool_allowed(orig) {
-            return Err(format!("tool '{orig}' on MCP server '{srv}' is blocked by allow_tools/deny_tools"));
+            return Err(format!(
+                "tool '{orig}' on MCP server '{srv}' is blocked by allow_tools/deny_tools"
+            ));
         }
 
         // Lazy-connect on first actual call.
@@ -1514,10 +1508,8 @@ fn tokenize_keywords(text: &str) -> Vec<String> {
     let mut cur = String::new();
     let chars: Vec<char> = text.chars().collect();
     for (i, &c) in chars.iter().enumerate() {
-        let split_camel = c.is_ascii_uppercase()
-            && i > 0
-            && chars[i - 1].is_ascii_lowercase()
-            && !cur.is_empty();
+        let split_camel =
+            c.is_ascii_uppercase() && i > 0 && chars[i - 1].is_ascii_lowercase() && !cur.is_empty();
         if c.is_ascii_alphanumeric() {
             if split_camel {
                 push_keyword(&mut out, &cur);

@@ -305,7 +305,7 @@ pub const HELP_ITEMS: &[HelpItem] = &[
     },
     HelpItem {
         command: "/copy",
-        desc: "copy last reply (all | input) · Ctrl+Y",
+        desc: "copy selection, last reply, all, or input · Ctrl+Y",
         prefill: false,
     },
     HelpItem {
@@ -484,6 +484,11 @@ pub struct App {
     pub todos: Vec<tuiai_core::protocol::TodoItem>,
     pub sidebar: bool,
     pub mouse_capture: bool,
+    pub transcript_rect: ratatui::layout::Rect,
+    pub transcript_rows: Vec<Vec<String>>,
+    pub selection: Option<((u16, u16), (u16, u16))>,
+    pub selecting: bool,
+    pub status_flash: Option<(String, std::time::Instant)>,
     pub compact_at: f64,
     pub msg_count: usize,
     pub activity: Vec<ActivityItem>,
@@ -559,6 +564,11 @@ impl App {
             todos: vec![],
             sidebar,
             mouse_capture: true,
+            transcript_rect: ratatui::layout::Rect::default(),
+            transcript_rows: Vec::new(),
+            selection: None,
+            selecting: false,
+            status_flash: None,
             compact_at,
             msg_count,
             activity: vec![],
@@ -1077,17 +1087,89 @@ impl App {
     pub fn follow_bottom(&mut self) {
         self.follow = true;
         self.scroll = 0;
+        self.selection = None;
+        self.selecting = false;
     }
 
     pub fn page_up(&mut self, n: u16) {
         self.follow = false;
         self.scroll = self.scroll.saturating_add(n);
+        self.selection = None;
+        self.selecting = false;
     }
 
     pub fn page_down(&mut self, n: u16) {
         self.scroll = self.scroll.saturating_sub(n);
         if self.scroll == 0 {
             self.follow = true;
+        }
+        self.selection = None;
+        self.selecting = false;
+    }
+
+    pub fn normalized_selection(&self) -> Option<((u16, u16), (u16, u16))> {
+        let (a, b) = self.selection?;
+        if a <= b {
+            Some((a, b))
+        } else {
+            Some((b, a))
+        }
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        let ((sr, sc), (er, ec)) = self.normalized_selection()?;
+        if (sr, sc) == (er, ec) || self.transcript_rows.is_empty() {
+            return None;
+        }
+        let max_row = self.transcript_rows.len().saturating_sub(1);
+        let sr = (sr as usize).min(max_row);
+        let er = (er as usize).min(max_row);
+        let mut lines = Vec::new();
+        for (r, row) in self.transcript_rows.iter().enumerate().take(er + 1).skip(sr) {
+            if row.is_empty() {
+                lines.push(String::new());
+                continue;
+            }
+            let c_start = if r == sr {
+                (sc as usize).min(row.len())
+            } else {
+                0
+            };
+            let c_end = if r == er {
+                (ec as usize + 1).min(row.len())
+            } else {
+                row.len()
+            };
+            if c_start >= c_end {
+                lines.push(String::new());
+                continue;
+            }
+            let joined: String = row[c_start..c_end].iter().map(String::as_str).collect();
+            lines.push(joined.trim_end().to_string());
+        }
+        let out = lines.join("\n");
+        if out.is_empty() {
+            None
+        } else {
+            Some(out)
+        }
+    }
+
+    pub fn flash(&mut self, msg: impl Into<String>) {
+        self.status_flash = Some((msg.into(), std::time::Instant::now()));
+    }
+
+    pub fn copy_selection(&mut self) -> bool {
+        let Some(text) = self.selected_text() else {
+            return false;
+        };
+        let n = text.chars().count();
+        if copy_to_clipboard(&text) {
+            self.flash(format!("copied {n} chars"));
+            true
+        } else {
+            self.flash("no clipboard tool found");
+            false
         }
     }
 
@@ -1325,9 +1407,14 @@ impl App {
             }
             "/copy" => match rest.trim() {
                 "" | "last" | "reply" => self.copy_last_reply(),
+                "sel" | "selection" => {
+                    if !self.copy_selection() {
+                        self.push_system("[no text selected — drag across output to select]");
+                    }
+                }
                 "input" => self.copy_input(),
                 "all" | "transcript" => self.copy_transcript(),
-                _ => self.push_notice(Level::Warn, "usage: /copy [last | all | input]"),
+                _ => self.push_notice(Level::Warn, "usage: /copy [last | sel | all | input]"),
             },
             "/paste" => self.paste_from_clipboard(),
             "/mouse" => {
@@ -1537,7 +1624,9 @@ impl App {
                             mcp.sync_config(&agent.cfg).await;
                             mcp.refresh_catalog().await
                         };
-                        self.push_system(&format!("[MCP catalog refreshed — {total} tools indexed]"));
+                        self.push_system(&format!(
+                            "[MCP catalog refreshed — {total} tools indexed]"
+                        ));
                         for w in warnings {
                             self.push_notice(Level::Warn, &w);
                         }
@@ -2137,6 +2226,28 @@ mod tests {
     fn normalize_paste_handles_crlf_and_cr() {
         assert_eq!(normalize_paste("a\r\nb\rc\nd"), "a\nb\nc\nd");
         assert_eq!(normalize_paste("plain"), "plain");
+    }
+
+    #[test]
+    fn selected_text_extracts_single_and_multiline_ranges() {
+        let mut app = App::new(Config::default());
+        let to_cells = |s: &str| s.chars().map(|c| c.to_string()).collect::<Vec<_>>();
+        app.transcript_rows = vec![
+            to_cells("hello world   "),
+            to_cells("second line   "),
+            to_cells("third row     "),
+        ];
+        // Single line selection (cols 6..=10 -> "world").
+        app.selection = Some(((0, 6), (0, 10)));
+        assert_eq!(app.selected_text().as_deref(), Some("world"));
+
+        // Reverse drag across multiple lines trims trailing right-padding.
+        app.selection = Some(((1, 5), (0, 6)));
+        assert_eq!(app.selected_text().as_deref(), Some("world\nsecond"));
+
+        // Zero-width click produces no selection.
+        app.selection = Some(((0, 2), (0, 2)));
+        assert_eq!(app.selected_text(), None);
     }
 
     #[test]

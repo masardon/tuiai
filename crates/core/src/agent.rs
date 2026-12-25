@@ -775,7 +775,11 @@ impl Agent {
                         let srv = args.get("server").and_then(|v| v.as_str()).unwrap_or("");
                         let tool = args.get("tool").and_then(|v| v.as_str()).unwrap_or("");
                         let inner = args.get("arguments").cloned().unwrap_or(json!({}));
-                        let out = mcp.lock().await.call_by_server_tool(srv, tool, &inner).await;
+                        let out = mcp
+                            .lock()
+                            .await
+                            .call_by_server_tool(srv, tool, &inner)
+                            .await;
                         let mode = if ctx.build_mode {
                             "mcp-build"
                         } else {

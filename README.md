@@ -104,7 +104,7 @@ Pressing **Enter** while a turn is running queues the prompt instead of rejectin
 | `F2` | Toggle the todo/info sidebar (80/20 split) |
 | `Ctrl+T` | Toggle **BUILD** / **PLAN** mode |
 | `Ctrl+V` | Paste from system clipboard into input (or focused `BackendForm` field) |
-| `Ctrl+Y` | Copy the last assistant reply to the clipboard |
+| `Ctrl+Y` | Copy selected output text (if highlighted), otherwise copy the last assistant reply |
 | `Ctrl+C` | Cancel the running turn (and clear queued prompts); press twice (within 2 s) to quit |
 | `Ctrl+D` | Quit |
 | `Esc` | Close a popup |
@@ -130,7 +130,7 @@ In popups: `↑`/`↓` move, `Enter` select, `Esc` close. In the confirmation mo
 | `/plan` | Switch to PLAN mode (read-only) |
 | `/sessions` | Browse and resume workspace sessions |
 | `/sessions <query>` | Full-text search sessions |
-| `/copy [last\|all\|input]` | Copy last reply, full transcript, or input buffer (`termux-clipboard` / `wl-copy` / `xclip` / `xsel` / `pbcopy` / OSC52) |
+| `/copy [last\|sel\|all\|input]` | Copy last reply, active mouse selection, full transcript, or input buffer (`termux-clipboard` / `wl-copy` / `xclip` / `xsel` / `pbcopy` / OSC52) |
 | `/paste` | Paste clipboard contents into input (same as `Ctrl+V`; works during a running turn to queue context) |
 | `/mouse` | Toggle terminal mouse capture off/on so you can drag-select & copy without holding `Shift` |
 | `/mcp [on\|off\|list\|reload\|enable\|disable]` | Toggle MCP attachment per session or manage configured servers |
@@ -537,7 +537,7 @@ Uninstall with `./manage.sh uninstall`; add `--purge` to also delete config, his
 ## Development
 
 ```bash
-cargo test --workspace     # 214 tests: providers (mock SSE incl. Gemini, Anthropic, Magnitude), agent loop (incl. runtime identity, todo_write, Declined, Length), MCP smart router + client (stdio, Streamable HTTP, legacy SSE) + server, security matrix, CLI, skills, markdown, input editor, TUI helpers
+cargo test --workspace     # 215 tests: providers (mock SSE incl. Gemini, Anthropic, Magnitude), agent loop (incl. runtime identity, todo_write, Declined, Length), MCP smart router + client (stdio, Streamable HTTP, legacy SSE) + server, security matrix, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 

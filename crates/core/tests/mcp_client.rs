@@ -389,7 +389,9 @@ async fn streamable_http_json_pagination_session_and_404_reconnect() {
     // 2 meta-tools + 2 matched plane tools.
     assert!(defs.iter().any(|d| d.name == "mcp_search"));
     assert!(defs.iter().any(|d| d.name == "mcp_call"));
-    assert!(defs.iter().any(|d| d.name == "mcp__kbti__plane_list_issues"));
+    assert!(defs
+        .iter()
+        .any(|d| d.name == "mcp__kbti__plane_list_issues"));
     assert!(mgr.is_trusted_call("mcp__kbti__plane_list_issues"));
     assert!(!mgr.is_trusted_call("mcp__kbti__plane_get_issue"));
     assert!(mgr.is_trusted_pair("kbti", "plane_list_issues"));
@@ -450,14 +452,22 @@ async fn smart_router_ranks_relevant_tools_caps_and_skips_greetings() {
             (
                 "kbti-mcp".into(),
                 vec![
-                    make("kbti-mcp", "plane_list_issues", "List Plane issues in a project"),
+                    make(
+                        "kbti-mcp",
+                        "plane_list_issues",
+                        "List Plane issues in a project",
+                    ),
                     make("kbti-mcp", "leantime_list_tasks", "List Leantime tasks"),
                 ],
             ),
             (
                 "open-pencil".into(),
                 vec![
-                    make("open-pencil", "create_shape", "Draw a rectangle or ellipse on the canvas"),
+                    make(
+                        "open-pencil",
+                        "create_shape",
+                        "Draw a rectangle or ellipse on the canvas",
+                    ),
                     make("open-pencil", "export_svg", "Export selected nodes as SVG"),
                 ],
             ),
@@ -485,7 +495,9 @@ async fn smart_router_ranks_relevant_tools_caps_and_skips_greetings() {
     assert_eq!(hits_canvas[0].tool, "create_shape");
 
     // Hard cap is strictly respected.
-    let (capped, _) = mgr.route_tools_for_prompt("create list draw export", 2).await;
+    let (capped, _) = mgr
+        .route_tools_for_prompt("create list draw export", 2)
+        .await;
     assert!(capped.len() <= 4, "2 meta-tools + max 2 routed tools");
 
     let formatted = mgr.format_search_results(&json!({"query": "docx"}));
