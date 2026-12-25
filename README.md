@@ -133,7 +133,7 @@ In popups: `↑`/`↓` move, `Enter` select, `Esc` close. In the confirmation mo
 | `/copy [last\|all\|input]` | Copy last reply, full transcript, or input buffer (`termux-clipboard` / `wl-copy` / `xclip` / `xsel` / `pbcopy` / OSC52) |
 | `/paste` | Paste clipboard contents into input (same as `Ctrl+V`; works during a running turn to queue context) |
 | `/mouse` | Toggle terminal mouse capture off/on so you can drag-select & copy without holding `Shift` |
-| `/mcp [list\|reload\|enable\|disable]` | Inspect and manage external MCP server connections |
+| `/mcp [on\|off\|list\|reload\|enable\|disable]` | Toggle MCP attachment per session or manage configured servers |
 | `/rename <title>` | Rename the current session |
 | `/export [file]` | Export the current session as Markdown |
 | `/model` | Pick a model from the provider catalog (Ollama: start/stop/pull/delete manager) |
@@ -295,22 +295,24 @@ tuiai mcp list
 tuiai mcp show kbti-mcp
 tuiai mcp test                  # connects, pings, prints tool counts
 tuiai mcp tools kbti-mcp
+tuiai mcp search "create docx"
 tuiai mcp call open-pencil get_document_info '{}'
 tuiai mcp disable kbti-mcp
 tuiai mcp enable kbti-mcp
 tuiai mcp remove kbti-mcp
 ```
 
-Inside the TUI, use `/mcp` (`list`, `reload`, `enable <name>`, `disable <name>`).
+Inside the TUI, use `/mcp` (`on`, `off`, `list`, `reload`, `enable <name>`, `disable <name>`).
 
-Safety defaults:
+Smart on-demand routing (always on — no attach-all mode):
+- Discovered MCP tools are cached in `mcp-catalog.json` (refreshed via `tuiai mcp test`, `tuiai mcp tools`, or `/mcp reload`). Stdio servers only spawn when one of their tools is actually called.
+- On every turn, TuiAi attaches only **2 tiny meta-tools** (`mcp_search` and `mcp_call`) plus the **top `K` relevant tools** scored against your prompt via IDF keyword matching (default `K = 10` on local backends, `24` on cloud; override with `mcp_max_tools`). Greetings attach zero external tool schemas, preventing grammar overflows on small local models like Magnitude.
+- `mcp_search` is read-only and always allowed; `mcp_call` and direct routed calls both **require confirmation** by default unless `trusted: true` or matched by `--trust-tool <glob>`.
 - External MCP tools are **namespaced** (`mcp__<server>__<tool>`, sanitized and capped at 64 chars with a hash suffix if needed).
-- Every external MCP call **requires confirmation** by default; pass `--trusted` or `--trust-tool <glob>` (e.g., `list_*`, `get_*`) to opt in.
 - Executed MCP calls are audited to `mcp-audit.jsonl` as `mcp-plan` / `mcp-build` (SHA-256 args digest only).
 - Non-loopback HTTP/SSE endpoints must use `https://` (`http://` is allowed only on `localhost`, `127.0.0.1`, `[::1]`).
-- `mcp_servers` is blocked inside repo `.tuiai.toml` overlays.
+- `mcp_servers`, `mcp_auto_connect`, and `mcp_max_tools` are blocked inside repo `.tuiai.toml` overlays.
 - Header and env secrets are masked in `tuiai config list|get` and `tuiai mcp show`.
-- Use `--allow-tool` / `--deny-tool` globs on large gateways to keep context small (a warning notice is emitted if more than 40 MCP tools are exposed).
 
 ## Backends
 
@@ -495,7 +497,7 @@ tuiai config set max_iterations 80
 tuiai config set compact_at 0.85
 ```
 
-Key settings: `backend`, `backends.*`, `mcp_servers.*`, `tools_enabled`, `max_iterations` (50), `compact_at` (0.8 — auto-compaction threshold of the model's window), `ollama_no_think` (true), `ollama_keep_alive` ("2h"), `stream_idle_timeout` (240s), `retries` (3), `token` (HTTP daemon auth), `verify_tls` (true), `sidebar` (true — todo/info panel), `backup_retention` (5 — `tuiai backup` keeps this many snapshots).
+Key settings: `backend`, `backends.*`, `mcp_servers.*`, `mcp_auto_connect` (true — smart router on/off), `mcp_max_tools` (0 = auto: 10 local / 24 cloud), `tools_enabled`, `max_iterations` (50), `compact_at` (0.8 — auto-compaction threshold of the model's window), `ollama_no_think` (true), `ollama_keep_alive` ("2h"), `stream_idle_timeout` (240s), `retries` (3), `token` (HTTP daemon auth), `verify_tls` (true), `sidebar` (true — todo/info panel), `backup_retention` (5 — `tuiai backup` keeps this many snapshots).
 
 Every backend and model also receives a compact auto-generated runtime identity preamble (`TuiAi v<version>`, OS, active backend/model, `BUILD`/`PLAN`/`no-tools` mode, built-in features, and live built-in/MCP tool summary) ahead of `system_prompt` / `system_instruction`.
 
@@ -535,7 +537,7 @@ Uninstall with `./manage.sh uninstall`; add `--purge` to also delete config, his
 ## Development
 
 ```bash
-cargo test --workspace     # 213 tests: providers (mock SSE incl. Gemini, Anthropic, Magnitude), agent loop (incl. runtime identity, todo_write, Declined, Length), MCP client (stdio, Streamable HTTP, legacy SSE) + server, security matrix, CLI, skills, markdown, input editor, TUI helpers
+cargo test --workspace     # 214 tests: providers (mock SSE incl. Gemini, Anthropic, Magnitude), agent loop (incl. runtime identity, todo_write, Declined, Length), MCP smart router + client (stdio, Streamable HTTP, legacy SSE) + server, security matrix, CLI, skills, markdown, input editor, TUI helpers
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 

@@ -383,12 +383,17 @@ async fn streamable_http_json_pagination_session_and_404_reconnect() {
         .insert("Authorization".into(), "Bearer test-http-tok".into());
     cfg.mcp_servers.insert("kbti".into(), scfg);
 
-    let mut mgr = McpManager::new(&cfg);
-    let (defs, warnings) = mgr.ensure_tools().await;
+    let mut mgr = McpManager::new_in_memory(&cfg);
+    let (defs, warnings) = mgr.route_tools_for_prompt("plane list issues", 10).await;
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
-    assert_eq!(defs.len(), 2);
+    // 2 meta-tools + 2 matched plane tools.
+    assert!(defs.iter().any(|d| d.name == "mcp_search"));
+    assert!(defs.iter().any(|d| d.name == "mcp_call"));
+    assert!(defs.iter().any(|d| d.name == "mcp__kbti__plane_list_issues"));
     assert!(mgr.is_trusted_call("mcp__kbti__plane_list_issues"));
     assert!(!mgr.is_trusted_call("mcp__kbti__plane_get_issue"));
+    assert!(mgr.is_trusted_pair("kbti", "plane_list_issues"));
+    assert!(!mgr.is_trusted_pair("kbti", "plane_get_issue"));
 
     let (ok, text) = mgr
         .call_tool("mcp__kbti__plane_list_issues", &json!({}))
@@ -404,6 +409,90 @@ async fn streamable_http_json_pagination_session_and_404_reconnect() {
 
     mgr.reset().await;
     server.abort();
+}
+
+#[tokio::test]
+async fn smart_router_ranks_relevant_tools_caps_and_skips_greetings() {
+    let dir = std::env::temp_dir().join(format!("tuiai-mcp-router-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("TUIAI_CONFIG_DIR", &dir);
+
+    let mut cfg = Config::default();
+    for name in ["genoffice", "kbti-mcp", "open-pencil"] {
+        cfg.mcp_servers.insert(
+            name.into(),
+            McpServerConfig {
+                transport: Some(McpTransport::Stdio),
+                command: "mock".into(),
+                enabled: true,
+                ..Default::default()
+            },
+        );
+    }
+
+    let make = |srv: &str, tool: &str, desc: &str| tuiai_core::mcp_client::McpToolInfo {
+        exposed_name: expose_tool_name(srv, tool),
+        original_name: tool.into(),
+        description: format!("[MCP:{srv}] {desc}"),
+        parameters: json!({"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]}),
+    };
+
+    let cat = tuiai_core::mcp_client::McpCatalog {
+        servers: BTreeMap::from([
+            (
+                "genoffice".into(),
+                vec![
+                    make("genoffice", "create_docx", "Create a Word DOCX document"),
+                    make("genoffice", "create_xlsx", "Create an Excel spreadsheet"),
+                ],
+            ),
+            (
+                "kbti-mcp".into(),
+                vec![
+                    make("kbti-mcp", "plane_list_issues", "List Plane issues in a project"),
+                    make("kbti-mcp", "leantime_list_tasks", "List Leantime tasks"),
+                ],
+            ),
+            (
+                "open-pencil".into(),
+                vec![
+                    make("open-pencil", "create_shape", "Draw a rectangle or ellipse on the canvas"),
+                    make("open-pencil", "export_svg", "Export selected nodes as SVG"),
+                ],
+            ),
+        ]),
+    };
+    cat.save();
+
+    let mut mgr = McpManager::new(&cfg);
+    // Greeting matches zero MCP tools — only 2 meta-tools returned.
+    let (greet_defs, warn) = mgr.route_tools_for_prompt("Reply with only: OK", 10).await;
+    assert!(warn.is_empty());
+    assert_eq!(greet_defs.len(), 2);
+
+    // Specific prompts rank the right tool #1.
+    let hits_docx = mgr.search_catalog("create a docx report", None, 5, 0.2);
+    assert_eq!(hits_docx[0].server, "genoffice");
+    assert_eq!(hits_docx[0].tool, "create_docx");
+
+    let hits_plane = mgr.search_catalog("list plane issues", None, 5, 0.2);
+    assert_eq!(hits_plane[0].server, "kbti-mcp");
+    assert_eq!(hits_plane[0].tool, "plane_list_issues");
+
+    let hits_canvas = mgr.search_catalog("draw rectangle on canvas", None, 5, 0.2);
+    assert_eq!(hits_canvas[0].server, "open-pencil");
+    assert_eq!(hits_canvas[0].tool, "create_shape");
+
+    // Hard cap is strictly respected.
+    let (capped, _) = mgr.route_tools_for_prompt("create list draw export", 2).await;
+    assert!(capped.len() <= 4, "2 meta-tools + max 2 routed tools");
+
+    let formatted = mgr.format_search_results(&json!({"query": "docx"}));
+    assert!(formatted.contains("create_docx"));
+    assert!(formatted.contains("title*:string"));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

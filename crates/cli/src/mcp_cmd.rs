@@ -4,7 +4,7 @@ use clap::{Args, Subcommand};
 use serde_json::Value;
 
 use tuiai_core::config::{Config, McpServerConfig, McpTransport};
-use tuiai_core::mcp_client::{import_mcp_servers_json, McpClient};
+use tuiai_core::mcp_client::{import_mcp_servers_json, McpCatalog, McpClient, McpManager};
 
 #[derive(Subcommand)]
 pub enum McpCmd {
@@ -26,6 +26,14 @@ pub enum McpCmd {
     Test { name: Option<String> },
     /// List discovered tools from one or all enabled MCP servers
     Tools { name: Option<String> },
+    /// Search cached MCP tools using the smart auto-router
+    Search {
+        query: Vec<String>,
+        #[arg(long)]
+        server: Option<String>,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
     /// Invoke a tool directly on an MCP server
     Call {
         server: String,
@@ -102,6 +110,11 @@ pub async fn run(cmd: McpCmd) -> i32 {
         McpCmd::Disable { name } => set_enabled(&name, false),
         McpCmd::Test { name } => test(name.as_deref()).await,
         McpCmd::Tools { name } => tools(name.as_deref()).await,
+        McpCmd::Search {
+            query,
+            server,
+            limit,
+        } => search(&query.join(" "), server.as_deref(), limit).await,
         McpCmd::Call { server, tool, args } => call(&server, &tool, &args).await,
         McpCmd::Import { file } => import_file(&file),
     }
@@ -280,6 +293,7 @@ fn remove(name: &str) -> i32 {
         eprintln!("could not save config: {e}");
         return 1;
     }
+    McpCatalog::remove_server(name);
     println!("removed MCP server '{name}'");
     0
 }
@@ -328,6 +342,7 @@ async fn test(name: Option<&str>) -> i32 {
         let t0 = Instant::now();
         match McpClient::connect(&srv, &scfg, cfg.verify_tls).await {
             Ok(client) => {
+                McpCatalog::update_server(&srv, &client.tools);
                 let ping_ok = client.ping().await.is_ok();
                 let ms = t0.elapsed().as_millis();
                 let info = client
@@ -394,6 +409,7 @@ async fn tools(name: Option<&str>) -> i32 {
     for (srv, scfg) in targets {
         match McpClient::connect(&srv, &scfg, cfg.verify_tls).await {
             Ok(client) => {
+                McpCatalog::update_server(&srv, &client.tools);
                 println!("== {srv} ({} tools) ==", client.tools.len());
                 for t in &client.tools {
                     let first_line = t
@@ -419,6 +435,35 @@ async fn tools(name: Option<&str>) -> i32 {
     } else {
         0
     }
+}
+
+async fn search(query: &str, server: Option<&str>, limit: usize) -> i32 {
+    let cfg = Config::load();
+    let mut mgr = McpManager::new(&cfg);
+    let warnings = mgr.ensure_catalog().await;
+    for w in warnings {
+        eprintln!("warning: {w}");
+    }
+    let hits = mgr.search_catalog(query, server, limit, 0.2);
+    if hits.is_empty() {
+        println!("no matching MCP tools for '{query}'");
+        return 0;
+    }
+    for h in hits {
+        let first_line: String = h
+            .description
+            .lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(80)
+            .collect();
+        println!(
+            "{:>5.2}  {:<13} {} — {first_line}",
+            h.score, h.server, h.tool
+        );
+    }
+    0
 }
 
 async fn call(server: &str, tool: &str, args_raw: &str) -> i32 {

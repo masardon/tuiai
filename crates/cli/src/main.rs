@@ -29,8 +29,12 @@ enum Command {
         json: bool,
         #[arg(short = 'm', long)]
         model: Option<String>,
-        #[arg(long, help = "Force Build (on) or Plan (off) mode")]
+        #[arg(long, help = "Enable Build mode (true) or disable all tools & MCP (false)")]
         tools: Option<bool>,
+        #[arg(long, conflicts_with = "no_mcp", help = "Attach external MCP servers for this run")]
+        mcp: bool,
+        #[arg(long, help = "Skip external MCP servers for this run")]
+        no_mcp: bool,
         #[arg(short = 'y', long, help = "Auto-approve tool batches for this run")]
         yes: bool,
         #[arg(short = 'S', long, help = "Named session (create or resume)")]
@@ -225,15 +229,25 @@ async fn async_main(cli: Cli) {
             json,
             model,
             tools,
+            mcp,
+            no_mcp,
             yes,
             session,
             skill,
         }) => {
+            let mcp_opt = if mcp {
+                Some(true)
+            } else if no_mcp {
+                Some(false)
+            } else {
+                None
+            };
             let code = run_cmd::run(run_cmd::RunArgs {
                 prompt_args: prompt,
                 json,
                 model,
                 tools,
+                mcp: mcp_opt,
                 yes,
                 session,
                 skill,

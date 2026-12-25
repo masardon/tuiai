@@ -270,7 +270,7 @@ pub const HELP_ITEMS: &[HelpItem] = &[
     },
     HelpItem {
         command: "/mcp",
-        desc: "external MCP servers (list/reload/enable/disable)",
+        desc: "external MCP servers (on/off/list/reload/enable/disable)",
         prefill: false,
     },
     HelpItem {
@@ -1473,25 +1473,33 @@ impl App {
                 let target = sp.next().unwrap_or("").trim();
                 match action {
                     "" | "list" => {
-                        let statuses = {
+                        let (active, limit, total_tools, statuses) = {
                             let agent = self.agent.lock().await;
+                            let limit = tuiai_core::mcp_client::McpManager::effective_max_tools(
+                                &agent.cfg,
+                                agent.provider.is_local(),
+                            );
                             let mut mcp = agent.mcp.lock().await;
                             mcp.sync_config(&agent.cfg).await;
-                            mcp.status_summary()
+                            let (_, total) = mcp.catalog_counts();
+                            (agent.mcp_active, limit, total, mcp.status_summary())
                         };
+                        let sess = if active { "on" } else { "off" };
                         if statuses.is_empty() {
-                            self.push_system(
-                                "[no external MCP servers configured — use `tuiai mcp add`]",
-                            );
+                            self.push_system(&format!(
+                                "[no external MCP servers configured · session: {sess} — use `tuiai mcp add`]"
+                            ));
                         } else {
-                            let mut lines = vec!["[MCP servers]".to_string()];
+                            let mut lines = vec![format!(
+                                "[MCP servers · session: {sess} · smart router: {total_tools} indexed, top {limit} + mcp_search/mcp_call]"
+                            )];
                             for s in statuses {
                                 let state = if !s.enabled {
                                     "off"
                                 } else if s.connected {
-                                    "connected"
+                                    "live"
                                 } else {
-                                    "lazy"
+                                    "cached"
                                 };
                                 let err = s
                                     .last_error
@@ -1509,14 +1517,30 @@ impl App {
                             self.push_system(&lines.join("\n"));
                         }
                     }
-                    "reload" => {
+                    "on" | "off" => {
+                        let on = action == "on";
                         {
+                            let mut agent = self.agent.lock().await;
+                            agent.mcp_active = on;
+                        }
+                        self.push_system(if on {
+                            "[MCP smart router on — auto-selects relevant tools + mcp_search/mcp_call]"
+                        } else {
+                            "[MCP smart router off — zero MCP schemas sent]"
+                        });
+                    }
+                    "reload" => {
+                        let (total, warnings) = {
                             let agent = self.agent.lock().await;
                             let mut mcp = agent.mcp.lock().await;
                             mcp.reset().await;
                             mcp.sync_config(&agent.cfg).await;
+                            mcp.refresh_catalog().await
+                        };
+                        self.push_system(&format!("[MCP catalog refreshed — {total} tools indexed]"));
+                        for w in warnings {
+                            self.push_notice(Level::Warn, &w);
                         }
-                        self.push_system("[MCP connections reset — will reconnect on next turn]");
                     }
                     "enable" | "disable" => {
                         if target.is_empty() {
@@ -1553,7 +1577,7 @@ impl App {
                     }
                     _ => self.push_notice(
                         Level::Warn,
-                        "usage: /mcp [list | reload | enable <name> | disable <name>]",
+                        "usage: /mcp [on | off | list | reload | enable <name> | disable <name>]",
                     ),
                 }
             }

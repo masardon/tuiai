@@ -11,6 +11,7 @@ pub struct RunArgs {
     pub json: bool,
     pub model: Option<String>,
     pub tools: Option<bool>,
+    pub mcp: Option<bool>,
     pub yes: bool,
     pub session: Option<String>,
     pub skill: Option<String>,
@@ -22,6 +23,13 @@ pub async fn run(args: RunArgs) -> i32 {
         cfg.tools_enabled = on;
     }
     let mut agent = Agent::new(cfg);
+    if let Some(on) = args.tools {
+        agent.tools_enabled = on;
+        agent.build_mode = on;
+    }
+    if let Some(on) = args.mcp {
+        agent.mcp_active = on;
+    }
     if let Some(m) = &args.model {
         if let Err(e) = agent.set_model(m) {
             eprintln!("{e}");

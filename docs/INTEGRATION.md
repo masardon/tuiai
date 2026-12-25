@@ -100,18 +100,18 @@ TuiAi also connects out to external MCP servers using all three MCP transports:
 }
 ```
 
-CLI commands: `tuiai mcp list|show|add|remove|enable|disable|test|tools|call|import`
+CLI commands: `tuiai mcp list|show|add|remove|enable|disable|test|tools|search|call|import`
 (bare `tuiai mcp` and `tuiai mcp serve` still run the inbound stdio server).
-In the TUI: `/mcp [list | reload | enable <name> | disable <name>]`.
+In the TUI: `/mcp [on | off | list | reload | enable <name> | disable <name>]`.
 
 Key behaviors:
+- **Smart on-demand routing (no attach-all mode):** discovered tool definitions are cached in `mcp-catalog.json` (stdio servers stay stopped until called). Each turn attaches only `mcp_search`, `mcp_call`, and the top `K` IDF-matched tools for the prompt (`mcp_max_tools`, default `10` local / `24` cloud).
 - `${ENV_VAR}` placeholders in `headers` and `env` are expanded at connect time.
 - Non-loopback HTTP/SSE URLs must use `https://` (`verify_tls` in `config.json` is respected).
 - Remote tool names are exposed as `mcp__<server>__<tool>`, sanitized and capped at 64 chars (deterministic SHA-256 suffix when truncated).
-- External MCP calls require user confirmation by default unless `trusted: true` or matched by `trust_tools` globs.
+- `mcp_search` is read-only; external MCP calls (direct or via `mcp_call`) require user confirmation by default unless `trusted: true` or matched by `trust_tools` globs.
 - Executed MCP tool calls are audited to `mcp-audit.jsonl` (`mcp-plan` / `mcp-build`, SHA-256 args digest).
-- If a server is offline at turn start, TuiAi warns and continues with the remaining servers and built-in tools.
-- Passing more than 40 MCP tools emits a warning recommending `allow_tools` / `deny_tools`.
+- If a server is offline during catalog discovery, TuiAi warns and continues with the remaining servers and built-in tools.
 
 ## 2. HTTP daemon (`tuiai serve`)
 

@@ -687,6 +687,10 @@ pub struct Config {
     pub sidebar: bool,
     #[serde(default = "d_backup_retention")]
     pub backup_retention: usize,
+    #[serde(default = "d_true")]
+    pub mcp_auto_connect: bool,
+    #[serde(default)]
+    pub mcp_max_tools: usize,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_servers: BTreeMap<String, McpServerConfig>,
 }

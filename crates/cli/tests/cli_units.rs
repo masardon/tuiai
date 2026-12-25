@@ -399,6 +399,19 @@ fn mcp_client_cli_add_list_show_toggle_import_remove() {
         .success());
     assert!(load_cfg(&dir)["mcp_servers"].get("open-pencil").is_none());
 
+    // Confirm --tools false keeps MCP disabled without error/warning on offline server.
+    let out = run_cli(
+        &dir,
+        &["mcp", "add", "offline", "--", "/nonexistent-mcp-bin"],
+    );
+    assert!(out.status.success());
+    let out = run_cli(&dir, &["run", "hello", "--tools", "false", "--no-mcp"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.contains("MCP 'offline' unavailable"),
+        "--tools false / --no-mcp must skip MCP connect: {stderr}"
+    );
+
     // Import standard {"mcpServers": ...} JSON.
     let import_path = dir.join("servers.json");
     std::fs::write(

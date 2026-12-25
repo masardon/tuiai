@@ -36,6 +36,7 @@ pub struct Agent {
     pub depth: u8,
     pub active_subagents: Arc<std::sync::atomic::AtomicUsize>,
     pub mcp: Arc<tokio::sync::Mutex<crate::mcp_client::McpManager>>,
+    pub mcp_active: bool,
 }
 
 const MAX_SUBAGENTS: usize = 4;
@@ -63,6 +64,7 @@ impl Agent {
         let provider = Provider::from_config(&cfg);
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let workspace = crate::store::workspace_root(&cwd);
+        let mcp_active = cfg.mcp_auto_connect;
         let mcp = Arc::new(tokio::sync::Mutex::new(crate::mcp_client::McpManager::new(
             &cfg,
         )));
@@ -87,6 +89,7 @@ impl Agent {
             depth: 0,
             active_subagents: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             mcp,
+            mcp_active,
         }
     }
 
@@ -202,17 +205,30 @@ impl Agent {
                 .into_iter()
                 .map(|t| t.name)
                 .collect();
-            let mcp_info = if let Ok(mcp) = self.mcp.try_lock() {
-                let connected: Vec<String> = mcp
-                    .status_summary()
-                    .into_iter()
-                    .filter(|s| s.connected)
-                    .map(|s| format!("{} ({} tools)", s.name, s.tool_count))
-                    .collect();
-                if connected.is_empty() {
+            let mcp_info = if !self.mcp_active {
+                if self.cfg.mcp_servers.values().any(|s| s.enabled) {
+                    " External MCP: paused (/mcp on to attach).".to_string()
+                } else {
+                    String::new()
+                }
+            } else if let Ok(mcp) = self.mcp.try_lock() {
+                let (servers, total) = mcp.catalog_counts();
+                if servers == 0 {
                     String::new()
                 } else {
-                    format!(" External MCP: {}.", connected.join(", "))
+                    let limit = crate::mcp_client::McpManager::effective_max_tools(
+                        &self.cfg,
+                        self.provider.is_local(),
+                    );
+                    if total > 0 {
+                        format!(
+                            " External MCP: {total} tools across {servers} server(s) (auto-routed top {limit} + mcp_search/mcp_call)."
+                        )
+                    } else {
+                        format!(
+                            " External MCP: {servers} server(s) configured (auto-routed top {limit} + mcp_search/mcp_call)."
+                        )
+                    }
                 }
             } else {
                 String::new()
@@ -344,12 +360,16 @@ impl Agent {
         } else {
             vec![]
         };
-        if self.tools_enabled {
+        if self.tools_enabled && self.mcp_active {
+            let mcp_limit = crate::mcp_client::McpManager::effective_max_tools(
+                &self.cfg,
+                self.provider.is_local(),
+            );
             let (mcp_defs, mcp_warnings) = {
                 let mut mcp = self.mcp.lock().await;
                 mcp.sync_config(&self.cfg).await;
                 if mcp.has_enabled_servers() {
-                    mcp.ensure_tools().await
+                    mcp.route_tools_for_prompt(prompt, mcp_limit).await
                 } else {
                     (vec![], vec![])
                 }
@@ -698,7 +718,13 @@ impl Agent {
             let mcp_guard = self.mcp.lock().await;
             for c in calls {
                 let args = serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
-                let is_safe = if mcp_guard.is_mcp_tool(&c.name) {
+                let is_safe = if c.name == crate::mcp_client::MCP_SEARCH_TOOL {
+                    true
+                } else if c.name == crate::mcp_client::MCP_CALL_TOOL {
+                    let srv = args.get("server").and_then(|v| v.as_str()).unwrap_or("");
+                    let tool = args.get("tool").and_then(|v| v.as_str()).unwrap_or("");
+                    mcp_guard.is_trusted_pair(srv, tool)
+                } else if mcp_guard.is_mcp_tool(&c.name) {
                     mcp_guard.is_trusted_call(&c.name)
                 } else {
                     tools::is_safe_call(&c.name, &args, ctx.build_mode)
@@ -741,6 +767,37 @@ impl Agent {
                         return Agent::run_subagent_boxed(c, cfg, stop, sub_depth, active).await;
                     }
                     let args = serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
+                    if c.name == crate::mcp_client::MCP_SEARCH_TOOL {
+                        let text = mcp.lock().await.format_search_results(&args);
+                        return (c, true, text, None);
+                    }
+                    if c.name == crate::mcp_client::MCP_CALL_TOOL {
+                        let srv = args.get("server").and_then(|v| v.as_str()).unwrap_or("");
+                        let tool = args.get("tool").and_then(|v| v.as_str()).unwrap_or("");
+                        let inner = args.get("arguments").cloned().unwrap_or(json!({}));
+                        let out = mcp.lock().await.call_by_server_tool(srv, tool, &inner).await;
+                        let mode = if ctx.build_mode {
+                            "mcp-build"
+                        } else {
+                            "mcp-plan"
+                        };
+                        let audit_name = crate::mcp_client::expose_tool_name(srv, tool);
+                        return match out {
+                            Ok((ok, text)) => {
+                                crate::audit::record(
+                                    mode,
+                                    &audit_name,
+                                    if ok { "ok" } else { "error" },
+                                    &inner,
+                                );
+                                (c, ok, text, None)
+                            }
+                            Err(e) => {
+                                crate::audit::record(mode, &audit_name, "error", &inner);
+                                (c, false, e, None)
+                            }
+                        };
+                    }
                     let is_mcp = mcp.lock().await.is_mcp_tool(&c.name);
                     if is_mcp {
                         let out = mcp.lock().await.call_tool(&c.name, &args).await;
@@ -826,6 +883,39 @@ impl Agent {
             if approved {
                 for c in &need_confirm {
                     let args = serde_json::from_str::<Value>(&c.arguments).unwrap_or(json!({}));
+                    if c.name == crate::mcp_client::MCP_CALL_TOOL {
+                        let srv = args.get("server").and_then(|v| v.as_str()).unwrap_or("");
+                        let tool = args.get("tool").and_then(|v| v.as_str()).unwrap_or("");
+                        let inner = args.get("arguments").cloned().unwrap_or(json!({}));
+                        let out = self
+                            .mcp
+                            .lock()
+                            .await
+                            .call_by_server_tool(srv, tool, &inner)
+                            .await;
+                        let mode = if ctx.build_mode {
+                            "mcp-build"
+                        } else {
+                            "mcp-plan"
+                        };
+                        let audit_name = crate::mcp_client::expose_tool_name(srv, tool);
+                        results.push(match out {
+                            Ok((ok, text)) => {
+                                crate::audit::record(
+                                    mode,
+                                    &audit_name,
+                                    if ok { "ok" } else { "error" },
+                                    &inner,
+                                );
+                                (c.clone(), ok, text, None)
+                            }
+                            Err(e) => {
+                                crate::audit::record(mode, &audit_name, "error", &inner);
+                                (c.clone(), false, e, None)
+                            }
+                        });
+                        continue;
+                    }
                     let is_mcp = self.mcp.lock().await.is_mcp_tool(&c.name);
                     if is_mcp {
                         let out = self.mcp.lock().await.call_tool(&c.name, &args).await;
@@ -1151,5 +1241,18 @@ mod tests {
         assert_eq!(sys.len(), 1);
         assert!(sys[0].content.contains("Tools: disabled for this turn."));
         assert!(!sys[0].content.contains("WORKING WITH TOOLS"));
+
+        let mut cfg_paused = Config {
+            mcp_auto_connect: false,
+            ..Default::default()
+        };
+        cfg_paused
+            .mcp_servers
+            .insert("s".into(), crate::config::McpServerConfig::default());
+        let agent_paused = Agent::new(cfg_paused);
+        assert!(!agent_paused.mcp_active);
+        assert!(agent_paused
+            .runtime_identity()
+            .contains("External MCP: paused (/mcp on to attach)."));
     }
 }

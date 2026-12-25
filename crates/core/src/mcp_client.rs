@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -6,6 +7,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT, CONTENT_TYPE};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -18,16 +20,80 @@ use crate::backend::ToolDef;
 use crate::config::{expand_env_vars, validate_mcp_url, Config, McpServerConfig, McpTransport};
 
 pub const PROTOCOL_VERSION: &str = "2024-11-05";
+pub const MCP_SEARCH_TOOL: &str = "mcp_search";
+pub const MCP_CALL_TOOL: &str = "mcp_call";
+pub const DEFAULT_LOCAL_MAX_TOOLS: usize = 10;
+pub const DEFAULT_CLOUD_MAX_TOOLS: usize = 24;
 const MAX_TOOL_NAME_LEN: usize = 64;
 const MAX_TOOL_PAGES: usize = 50;
+const MIN_ROUTE_SCORE: f64 = 1.5;
 const SESSION_EXPIRED_MARKER: &str = "__tuiai_mcp_session_expired__";
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpToolInfo {
     pub exposed_name: String,
     pub original_name: String,
     pub description: String,
     pub parameters: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct McpCatalog {
+    #[serde(default)]
+    pub servers: BTreeMap<String, Vec<McpToolInfo>>,
+}
+
+impl McpCatalog {
+    pub fn path() -> PathBuf {
+        crate::config::config_dir().join("mcp-catalog.json")
+    }
+
+    pub fn load() -> Self {
+        let Ok(text) = std::fs::read_to_string(Self::path()) else {
+            return Self::default();
+        };
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let path = Self::path();
+        crate::config::Config::ensure_dir();
+        let Ok(text) = serde_json::to_string(self) else {
+            return;
+        };
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, text).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+            }
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+
+    pub fn update_server(name: &str, tools: &[McpToolInfo]) {
+        let mut cat = Self::load();
+        cat.servers.insert(name.to_string(), tools.to_vec());
+        cat.save();
+    }
+
+    pub fn remove_server(name: &str) {
+        let mut cat = Self::load();
+        if cat.servers.remove(name).is_some() {
+            cat.save();
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct McpSearchHit {
+    pub server: String,
+    pub tool: String,
+    pub exposed_name: String,
+    pub description: String,
+    pub parameters: Value,
+    pub score: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -852,26 +918,76 @@ pub struct McpManager {
     verify_tls: bool,
     max_tool_result: usize,
     clients: HashMap<String, McpClient>,
+    catalog: BTreeMap<String, Vec<McpToolInfo>>,
     tool_map: HashMap<String, (String, String)>,
     last_errors: HashMap<String, String>,
     failed_once: HashSet<String>,
+    use_disk_cache: bool,
 }
 
 impl McpManager {
     pub fn new(cfg: &Config) -> Self {
-        McpManager {
+        let use_disk_cache = true;
+        let mut catalog = McpCatalog::load().servers;
+        catalog.retain(|name, _| cfg.mcp_servers.get(name).is_some_and(|c| c.enabled));
+        let mut mgr = McpManager {
             configs: cfg.mcp_servers.clone(),
             verify_tls: cfg.verify_tls,
             max_tool_result: cfg.max_tool_result,
             clients: HashMap::new(),
+            catalog,
             tool_map: HashMap::new(),
             last_errors: HashMap::new(),
             failed_once: HashSet::new(),
-        }
+            use_disk_cache,
+        };
+        mgr.rebuild_tool_map();
+        mgr
+    }
+
+    pub fn new_in_memory(cfg: &Config) -> Self {
+        let mut mgr = McpManager {
+            configs: cfg.mcp_servers.clone(),
+            verify_tls: cfg.verify_tls,
+            max_tool_result: cfg.max_tool_result,
+            clients: HashMap::new(),
+            catalog: BTreeMap::new(),
+            tool_map: HashMap::new(),
+            last_errors: HashMap::new(),
+            failed_once: HashSet::new(),
+            use_disk_cache: false,
+        };
+        mgr.rebuild_tool_map();
+        mgr
     }
 
     pub fn has_enabled_servers(&self) -> bool {
         self.configs.values().any(|c| c.enabled)
+    }
+
+    pub fn effective_max_tools(cfg: &Config, is_local: bool) -> usize {
+        if cfg.mcp_max_tools > 0 {
+            cfg.mcp_max_tools.clamp(1, 64)
+        } else if is_local {
+            DEFAULT_LOCAL_MAX_TOOLS
+        } else {
+            DEFAULT_CLOUD_MAX_TOOLS
+        }
+    }
+
+    pub fn catalog_counts(&self) -> (usize, usize) {
+        let servers = self
+            .configs
+            .iter()
+            .filter(|(_, c)| c.enabled)
+            .count();
+        let tools: usize = self
+            .configs
+            .iter()
+            .filter(|(_, c)| c.enabled)
+            .map(|(n, _)| self.catalog.get(n).map(|v| v.len()).unwrap_or(0))
+            .sum();
+        (servers, tools)
     }
 
     pub async fn sync_config(&mut self, cfg: &Config) {
@@ -899,10 +1015,49 @@ impl McpManager {
             self.failed_once.remove(&name);
             self.last_errors.remove(&name);
         }
+        self.catalog.retain(|name, _| {
+            self.configs
+                .get(name)
+                .is_some_and(|c| c.enabled)
+        });
+        if self.use_disk_cache {
+            let disk = McpCatalog::load().servers;
+            for (name, scfg) in &self.configs {
+                if scfg.enabled && !self.catalog.contains_key(name) {
+                    if let Some(tools) = disk.get(name) {
+                        self.catalog.insert(name.clone(), tools.clone());
+                    }
+                }
+            }
+        }
         self.rebuild_tool_map();
     }
 
-    pub async fn ensure_tools(&mut self) -> (Vec<ToolDef>, Vec<String>) {
+    /// Ensure enabled servers have a catalog entry (loaded from disk cache first;
+    /// only connects to servers missing from the cache).
+    pub async fn ensure_catalog(&mut self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        let names: Vec<String> = self
+            .configs
+            .iter()
+            .filter(|(n, c)| c.enabled && !self.catalog.contains_key(*n))
+            .map(|(n, _)| n.clone())
+            .collect();
+
+        for name in names {
+            if self.failed_once.contains(&name) {
+                continue;
+            }
+            if let Err(e) = self.connect_and_index(&name).await {
+                warnings.push(format!("MCP '{name}' unavailable: {e}"));
+            }
+        }
+        self.rebuild_tool_map();
+        warnings
+    }
+
+    /// Force-reconnect every enabled server and refresh the cached tool catalog.
+    pub async fn refresh_catalog(&mut self) -> (usize, Vec<String>) {
         let mut warnings = Vec::new();
         let names: Vec<String> = self
             .configs
@@ -910,55 +1065,263 @@ impl McpManager {
             .filter(|(_, c)| c.enabled)
             .map(|(n, _)| n.clone())
             .collect();
-
         for name in names {
-            if self.clients.contains_key(&name) || self.failed_once.contains(&name) {
-                continue;
+            if let Some(old) = self.clients.remove(&name) {
+                old.close().await;
             }
-            let Some(scfg) = self.configs.get(&name).cloned() else {
-                continue;
-            };
-            match McpClient::connect(&name, &scfg, self.verify_tls).await {
-                Ok(client) => {
-                    self.last_errors.remove(&name);
-                    self.clients.insert(name, client);
-                }
-                Err(e) => {
-                    self.failed_once.insert(name.clone());
-                    self.last_errors.insert(name.clone(), e.clone());
-                    warnings.push(format!("MCP '{name}' unavailable: {e}"));
-                }
+            self.failed_once.remove(&name);
+            if let Err(e) = self.connect_and_index(&name).await {
+                warnings.push(format!("MCP '{name}' unavailable: {e}"));
             }
         }
         self.rebuild_tool_map();
+        let (_, total) = self.catalog_counts();
+        (total, warnings)
+    }
 
-        let mut defs = Vec::new();
-        let mut sorted: Vec<(&String, &McpClient)> = self.clients.iter().collect();
-        sorted.sort_by_key(|(k, _)| *k);
-        for (_, client) in sorted {
-            for t in &client.tools {
-                defs.push(ToolDef {
-                    name: t.exposed_name.clone(),
-                    description: t.description.clone(),
-                    parameters: t.parameters.clone(),
-                });
+    async fn connect_and_index(&mut self, name: &str) -> Result<(), String> {
+        let scfg = self
+            .configs
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("unknown MCP server '{name}'"))?;
+        match McpClient::connect(name, &scfg, self.verify_tls).await {
+            Ok(client) => {
+                self.last_errors.remove(name);
+                self.failed_once.remove(name);
+                self.catalog.insert(name.to_string(), client.tools.clone());
+                if self.use_disk_cache {
+                    McpCatalog::update_server(name, &client.tools);
+                }
+                self.clients.insert(name.to_string(), client);
+                self.rebuild_tool_map();
+                Ok(())
+            }
+            Err(e) => {
+                self.failed_once.insert(name.to_string());
+                self.last_errors.insert(name.to_string(), e.clone());
+                Err(e)
             }
         }
-        if defs.len() > 40 {
-            warnings.push(format!(
-                "MCP exposed {} tools — consider allow_tools/deny_tools on large gateways to save context",
-                defs.len()
-            ));
+    }
+
+    /// Smart on-demand routing: returns the 2 tiny meta-tools (`mcp_search`, `mcp_call`)
+    /// plus only the top `limit` catalog tools matching `prompt`.
+    pub async fn route_tools_for_prompt(
+        &mut self,
+        prompt: &str,
+        limit: usize,
+    ) -> (Vec<ToolDef>, Vec<String>) {
+        let warnings = self.ensure_catalog().await;
+        let mut defs = meta_tool_defs();
+        let hits = self.search_catalog(prompt, None, limit.clamp(1, 64), MIN_ROUTE_SCORE);
+        for hit in hits {
+            defs.push(ToolDef {
+                name: hit.exposed_name,
+                description: hit.description,
+                parameters: hit.parameters,
+            });
         }
         (defs, warnings)
     }
 
+    /// Search cached catalog tools across enabled servers using IDF-weighted token matching.
+    pub fn search_catalog(
+        &self,
+        query: &str,
+        server_filter: Option<&str>,
+        limit: usize,
+        min_score: f64,
+    ) -> Vec<McpSearchHit> {
+        let q_tokens = tokenize_keywords(query);
+        if q_tokens.is_empty() && server_filter.is_none() {
+            return Vec::new();
+        }
+        let q_lower = query.trim().to_lowercase();
+        let filter_lower = server_filter
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty());
+
+        // Collect allowed catalog entries.
+        let mut docs: Vec<(&str, &McpToolInfo, Vec<String>, Vec<String>, Vec<String>)> =
+            Vec::new();
+        for (srv, scfg) in &self.configs {
+            if !scfg.enabled {
+                continue;
+            }
+            if let Some(f) = &filter_lower {
+                if srv.to_lowercase() != *f && !srv.to_lowercase().contains(f.as_str()) {
+                    continue;
+                }
+            }
+            let Some(tools) = self.catalog.get(srv) else {
+                continue;
+            };
+            for t in tools {
+                if !scfg.is_tool_allowed(&t.original_name) {
+                    continue;
+                }
+                let srv_toks = tokenize_keywords(srv);
+                let name_toks = tokenize_keywords(&t.original_name);
+                let desc_toks = tokenize_keywords(&t.description);
+                docs.push((srv.as_str(), t, srv_toks, name_toks, desc_toks));
+            }
+        }
+        if docs.is_empty() {
+            return Vec::new();
+        }
+
+        // Document frequency per query token for IDF weighting.
+        let n_docs = docs.len() as f64;
+        let idfs: Vec<f64> = q_tokens
+            .iter()
+            .map(|qt| {
+                let df = docs
+                    .iter()
+                    .filter(|(_, _, st, nt, dt)| {
+                        tok_matches(qt, st) || tok_matches(qt, nt) || tok_matches(qt, dt)
+                    })
+                    .count() as f64;
+                ((n_docs - df + 0.5) / (df + 0.5) + 1.0).ln().max(0.1)
+            })
+            .collect();
+
+        let mut scored: Vec<McpSearchHit> = Vec::new();
+        for (srv, t, srv_toks, name_toks, desc_toks) in docs {
+            let mut score = 0.0;
+            if !q_lower.is_empty()
+                && (t.original_name.to_lowercase() == q_lower
+                    || t.exposed_name.to_lowercase() == q_lower)
+            {
+                score += 50.0;
+            }
+            if q_tokens.is_empty() && filter_lower.is_some() {
+                score = 2.0;
+            } else {
+                for (qt, idf) in q_tokens.iter().zip(idfs.iter()) {
+                    if srv_toks.iter().any(|s| s == qt) {
+                        score += 3.0 * idf;
+                    } else if srv_toks.iter().any(|s| s.starts_with(qt.as_str())) {
+                        score += 1.5 * idf;
+                    }
+                    if name_toks.iter().any(|s| s == qt) {
+                        score += 3.5 * idf;
+                    } else if qt.len() >= 3 && name_toks.iter().any(|s| s.starts_with(qt.as_str()))
+                    {
+                        score += 1.8 * idf;
+                    }
+                    if desc_toks.iter().any(|s| s == qt) {
+                        score += 1.2 * idf;
+                    } else if qt.len() >= 4 && desc_toks.iter().any(|s| s.starts_with(qt.as_str()))
+                    {
+                        score += 0.6 * idf;
+                    }
+                }
+            }
+            if score >= min_score {
+                scored.push(McpSearchHit {
+                    server: srv.to_string(),
+                    tool: t.original_name.clone(),
+                    exposed_name: t.exposed_name.clone(),
+                    description: t.description.clone(),
+                    parameters: t.parameters.clone(),
+                    score,
+                });
+            }
+        }
+        scored.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.exposed_name.cmp(&b.exposed_name))
+        });
+        scored.truncate(limit.clamp(1, 64));
+        scored
+    }
+
+    pub fn format_search_results(&self, args: &Value) -> String {
+        let query = args
+            .get("query")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let server = args.get("server").and_then(|v| v.as_str());
+        let limit = args
+            .get("limit")
+            .and_then(|v| v.as_u64())
+            .map(|n| n as usize)
+            .unwrap_or(10)
+            .clamp(1, 25);
+        let hits = self.search_catalog(query, server, limit, 0.2);
+        if hits.is_empty() {
+            let srvs: Vec<&str> = self
+                .configs
+                .iter()
+                .filter(|(_, c)| c.enabled)
+                .map(|(n, _)| n.as_str())
+                .collect();
+            return format!(
+                "No MCP tools matched '{query}'. Enabled servers: {}. Try broader keywords.",
+                if srvs.is_empty() {
+                    "none".to_string()
+                } else {
+                    srvs.join(", ")
+                }
+            );
+        }
+        let mut lines = Vec::new();
+        for h in hits {
+            let desc: String = h
+                .description
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(120)
+                .collect();
+            let req: Vec<&str> = h
+                .parameters
+                .get("required")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|x| x.as_str()).collect())
+                .unwrap_or_default();
+            let props: Vec<String> = h
+                .parameters
+                .get("properties")
+                .and_then(|v| v.as_object())
+                .map(|map| {
+                    map.iter()
+                        .take(8)
+                        .map(|(k, v)| {
+                            let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or("any");
+                            let star = if req.contains(&k.as_str()) { "*" } else { "" };
+                            format!("{k}{star}:{ty}")
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            lines.push(format!(
+                "- server=\"{}\" tool=\"{}\" args={{{}}} — {}",
+                h.server,
+                h.tool,
+                props.join(", "),
+                desc
+            ));
+        }
+        format!(
+            "Found {} matching MCP tool(s). Invoke with `mcp_call(server, tool, arguments)`:\n{}",
+            lines.len(),
+            lines.join("\n")
+        )
+    }
+
     fn rebuild_tool_map(&mut self) {
         self.tool_map.clear();
-        let mut sorted: Vec<(&String, &McpClient)> = self.clients.iter().collect();
-        sorted.sort_by_key(|(k, _)| *k);
-        for (srv, client) in sorted {
-            for t in &client.tools {
+        for (srv, tools) in &self.catalog {
+            if !self.configs.get(srv).is_some_and(|c| c.enabled) {
+                continue;
+            }
+            for t in tools {
                 self.tool_map.insert(
                     t.exposed_name.clone(),
                     (srv.clone(), t.original_name.clone()),
@@ -971,14 +1334,18 @@ impl McpManager {
         self.tool_map.contains_key(name)
     }
 
+    pub fn is_trusted_pair(&self, server: &str, original_tool: &str) -> bool {
+        let Some(scfg) = self.configs.get(server) else {
+            return false;
+        };
+        scfg.is_tool_trusted(original_tool)
+    }
+
     pub fn is_trusted_call(&self, exposed_name: &str) -> bool {
         let Some((srv, orig)) = self.tool_map.get(exposed_name) else {
             return false;
         };
-        let Some(scfg) = self.configs.get(srv) else {
-            return false;
-        };
-        scfg.is_tool_trusted(orig)
+        self.is_trusted_pair(srv, orig)
     }
 
     pub async fn call_tool(
@@ -991,9 +1358,34 @@ impl McpManager {
             .get(exposed_name)
             .cloned()
             .ok_or_else(|| format!("unknown MCP tool '{exposed_name}'"))?;
+        self.call_by_server_tool(&srv, &orig, args).await
+    }
 
-        let first = if let Some(client) = self.clients.get(&srv) {
-            client.call_tool(&orig, args, self.max_tool_result).await
+    pub async fn call_by_server_tool(
+        &mut self,
+        srv: &str,
+        orig: &str,
+        args: &Value,
+    ) -> Result<(bool, String), String> {
+        let scfg = self
+            .configs
+            .get(srv)
+            .cloned()
+            .ok_or_else(|| format!("unknown MCP server '{srv}'"))?;
+        if !scfg.enabled {
+            return Err(format!("MCP server '{srv}' is disabled"));
+        }
+        if !scfg.is_tool_allowed(orig) {
+            return Err(format!("tool '{orig}' on MCP server '{srv}' is blocked by allow_tools/deny_tools"));
+        }
+
+        // Lazy-connect on first actual call.
+        if !self.clients.contains_key(srv) {
+            self.connect_and_index(srv).await?;
+        }
+
+        let first = if let Some(client) = self.clients.get(srv) {
+            client.call_tool(orig, args, self.max_tool_result).await
         } else {
             Err("MCP client disconnected".into())
         };
@@ -1007,24 +1399,25 @@ impl McpManager {
                     first_err
                 };
                 // Attempt one clean reconnect on transport / session expiry error.
-                if let Some(old) = self.clients.remove(&srv) {
+                if let Some(old) = self.clients.remove(srv) {
                     old.close().await;
                 }
-                let Some(scfg) = self.configs.get(&srv).cloned() else {
-                    return Err(readable_err);
-                };
-                match McpClient::connect(&srv, &scfg, self.verify_tls).await {
+                match McpClient::connect(srv, &scfg, self.verify_tls).await {
                     Ok(client) => {
-                        let retry = client.call_tool(&orig, args, self.max_tool_result).await;
-                        self.last_errors.remove(&srv);
-                        self.failed_once.remove(&srv);
-                        self.clients.insert(srv, client);
+                        self.catalog.insert(srv.to_string(), client.tools.clone());
+                        if self.use_disk_cache {
+                            McpCatalog::update_server(srv, &client.tools);
+                        }
+                        let retry = client.call_tool(orig, args, self.max_tool_result).await;
+                        self.last_errors.remove(srv);
+                        self.failed_once.remove(srv);
+                        self.clients.insert(srv.to_string(), client);
                         self.rebuild_tool_map();
                         retry
                     }
                     Err(reconn_err) => {
-                        self.last_errors.insert(srv.clone(), reconn_err.clone());
-                        self.failed_once.insert(srv);
+                        self.last_errors.insert(srv.to_string(), reconn_err.clone());
+                        self.failed_once.insert(srv.to_string());
                         self.rebuild_tool_map();
                         Err(format!("{readable_err} (reconnect failed: {reconn_err})"))
                     }
@@ -1038,13 +1431,17 @@ impl McpManager {
             .iter()
             .map(|(name, scfg)| {
                 let client = self.clients.get(name);
+                let tool_count = client
+                    .map(|c| c.tools.len())
+                    .or_else(|| self.catalog.get(name).map(|v| v.len()))
+                    .unwrap_or(0);
                 McpServerStatus {
                     name: name.clone(),
                     transport: scfg.effective_transport(),
                     enabled: scfg.enabled,
                     connected: client.is_some(),
                     target: scfg.target_display(),
-                    tool_count: client.map(|c| c.tools.len()).unwrap_or(0),
+                    tool_count,
                     trusted: scfg.trusted,
                     server_info: client.and_then(|c| c.server_info.clone()),
                     last_error: self.last_errors.get(name).cloned(),
@@ -1058,10 +1455,107 @@ impl McpManager {
         for c in drained {
             c.close().await;
         }
-        self.tool_map.clear();
         self.last_errors.clear();
         self.failed_once.clear();
     }
+}
+
+pub fn meta_tool_defs() -> Vec<ToolDef> {
+    vec![
+        ToolDef {
+            name: MCP_SEARCH_TOOL.into(),
+            description: "Search available external MCP tools by keyword and optional server name. Returns matching server/tool pairs and argument summaries to pass to mcp_call.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Keywords describing the needed tool (e.g. 'create docx', 'plane issue', 'render frame')."
+                    },
+                    "server": {
+                        "type": "string",
+                        "description": "Optional MCP server name filter."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max results (default 10, max 25)."
+                    }
+                },
+                "required": ["query"]
+            }),
+        },
+        ToolDef {
+            name: MCP_CALL_TOOL.into(),
+            description: "Call an external MCP tool discovered via mcp_search.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "server": {
+                        "type": "string",
+                        "description": "Exact MCP server name."
+                    },
+                    "tool": {
+                        "type": "string",
+                        "description": "Exact original tool name on that server."
+                    },
+                    "arguments": {
+                        "type": "object",
+                        "description": "JSON arguments object matching the tool schema."
+                    }
+                },
+                "required": ["server", "tool", "arguments"]
+            }),
+        },
+    ]
+}
+
+fn tokenize_keywords(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let chars: Vec<char> = text.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        let split_camel = c.is_ascii_uppercase()
+            && i > 0
+            && chars[i - 1].is_ascii_lowercase()
+            && !cur.is_empty();
+        if c.is_ascii_alphanumeric() {
+            if split_camel {
+                push_keyword(&mut out, &cur);
+                cur.clear();
+            }
+            cur.push(c.to_ascii_lowercase());
+        } else if !cur.is_empty() {
+            push_keyword(&mut out, &cur);
+            cur.clear();
+        }
+    }
+    if !cur.is_empty() {
+        push_keyword(&mut out, &cur);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn push_keyword(out: &mut Vec<String>, tok: &str) {
+    if tok.len() < 2 {
+        return;
+    }
+    const STOP: &[&str] = &[
+        "the", "and", "for", "with", "from", "this", "that", "can", "you", "how", "what", "when",
+        "where", "please", "use", "using", "into", "have", "want", "need", "help", "me", "my",
+        "to", "in", "on", "of", "is", "it", "at", "by", "or", "be", "are", "as", "an", "do",
+        "only", "reply", "say", "just", "all", "one", "your", "our", "mcp",
+    ];
+    if !STOP.contains(&tok) {
+        out.push(tok.to_string());
+    }
+}
+
+fn tok_matches(qt: &str, haystack: &[String]) -> bool {
+    haystack
+        .iter()
+        .any(|h| h == qt || (qt.len() >= 3 && h.starts_with(qt)))
 }
 
 pub fn expose_tool_name(server: &str, tool: &str) -> String {
